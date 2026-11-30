@@ -3,7 +3,8 @@
 
 Run by .github/workflows/rates-canary.yml every 6 hours. Exits non-zero (GitHub then emails the repo owner) when:
   - a source can't be fetched or parsed, or has dropped currencies the app relies on;
-  - a live source's data is more than 6 hours old while forex markets are open;
+  - a live source's data is more than 6 *trading* hours old (forex closes Fri 22:00 to Sun 21:00 UTC);
+  - a daily source's data is more than 50 *weekday* hours old (allows a bank holiday, never trips at weekends);
   - the live sources disagree with each other by more than 1% on a major pair;
   - Currency-API's two mirrors serve different days (the CDN cache problem behind the 25 Nov 2026 stale rates).
 Daily sources (ECB, ExchangeRate-API) are only checked for being reachable and at most ~2 days old; the app already
@@ -12,12 +13,14 @@ leaves them out when they fall behind. Standard library only.
 import datetime as dt
 import email.utils
 import json
+import os
 import sys
 import urllib.request
 
 PAIRS = [("AUD", "HKD"), ("USD", "HKD"), ("EUR", "USD"), ("USD", "JPY"), ("GBP", "USD"), ("USD", "CNY")]
 NEEDED = {c for p in PAIRS for c in p}
-now = dt.datetime.now(dt.timezone.utc)
+# CANARY_NOW (ISO 8601) replays a past moment, for checking the weekend logic without waiting for one.
+now = dt.datetime.fromisoformat(os.environ["CANARY_NOW"]) if os.environ.get("CANARY_NOW") else dt.datetime.now(dt.timezone.utc)
 problems, rows = [], []
 
 
@@ -30,6 +33,28 @@ def get(url):
 def market_open(t):
     wd = t.weekday()  # Monday 0 ... Sunday 6
     return not (wd == 5 or (wd == 6 and t.hour < 21) or (wd == 4 and t.hour >= 22))
+
+
+def weekday_hours(start, end):
+    """Hours between two moments not counting Saturdays and Sundays, when daily feeds don't publish."""
+    total, t = 0.0, start
+    while t < end:
+        step = min(end, (t + dt.timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0))
+        if t.weekday() < 5:
+            total += (step - t).total_seconds() / 3600
+        t = step
+    return total
+
+
+def market_hours(start, end):
+    """Hours of forex trading between two moments: a feed frozen since Friday's close isn't behind until trading resumes."""
+    total, t = 0.0, start
+    while t < end:
+        step = min(end, t + dt.timedelta(minutes=15))
+        if market_open(t):
+            total += (step - t).total_seconds() / 3600
+        t = step
+    return total
 
 
 def day(s):
@@ -82,9 +107,16 @@ for name, (fetch, live) in SOURCES.items():
     if missing:
         problems.append(f"{name}: missing {sorted(missing)}")
     age_h = (now - when).total_seconds() / 3600
-    limit = 6 if live else 50
-    if (market_open(now) or not live) and age_h > limit:
-        problems.append(f"{name}: data is {age_h:.1f}h old (limit {limit}h)")
+    if live:
+        trading_h = market_hours(when, now)
+        if trading_h > 6:
+            problems.append(f"{name}: data is {trading_h:.1f} trading hours old (limit 6)")
+    else:
+        # Daily feeds skip weekends (Friday's ECB rate is still the latest on Sunday night, 54h later), so only
+        # weekday hours count. 50 of them allows one missed day, such as a bank holiday.
+        busy_h = weekday_hours(when, now)
+        if busy_h > 50:
+            problems.append(f"{name}: data is {busy_h:.0f} weekday hours old (limit 50)")
     tables[name] = (rates, when, live)
     rows.append(f"{name:26} data {when:%Y-%m-%d %H:%M} UTC ({age_h:4.1f}h)  AUD/HKD {rates['HKD'] / rates['AUD']:.4f}")
 
@@ -96,8 +128,8 @@ try:
         wise[(f, t)] = (float(w["value"]), dt.datetime.fromtimestamp(w["time"] / 1000, dt.timezone.utc))
     wise_at = max(at for _, at in wise.values())
     age_h = (now - wise_at).total_seconds() / 3600
-    if market_open(now) and age_h > 6:
-        problems.append(f"Wise: data is {age_h:.1f}h old (limit 6h)")
+    if market_hours(wise_at, now) > 6:
+        problems.append(f"Wise: data is {market_hours(wise_at, now):.1f} trading hours old (limit 6)")
     rows.append(f"{'Wise':26} data {wise_at:%Y-%m-%d %H:%M} UTC ({age_h:4.1f}h)  AUD/HKD {wise[('AUD', 'HKD')][0]:.4f}")
 except Exception as e:  # noqa: BLE001
     problems.append(f"Wise: unreachable or unparseable ({type(e).__name__}: {e})")
