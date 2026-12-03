@@ -87,6 +87,9 @@ def floatrates():
     return {**{v["code"]: float(v["rate"]) for v in d.values()}, "USD": 1.0}, when
 
 
+# jsDelivr is only the app's fallback for when pages.dev fails, and its CDN cache can trail a day or two behind it.
+FALLBACK = {"Currency-API (jsDelivr)": "Currency-API (pages.dev)"}
+
 SOURCES = {  # name: (fetch, live?) -- live sources must keep up through the trading day
     "Frankfurter": (frankfurter, False),
     "Currency-API (pages.dev)": (lambda: fawaz("https://latest.currency-api.pages.dev/v1/currencies/usd.min.json"), False),
@@ -97,7 +100,9 @@ SOURCES = {  # name: (fetch, live?) -- live sources must keep up through the tra
 }
 
 tables = {}
+main_problems, fallback_problems = problems, []
 for name, (fetch, live) in SOURCES.items():
+    problems = fallback_problems if name in FALLBACK else main_problems
     try:
         rates, when = fetch()
     except Exception as e:  # noqa: BLE001 - any failure is the finding
@@ -119,6 +124,16 @@ for name, (fetch, live) in SOURCES.items():
             problems.append(f"{name}: data is {busy_h:.0f} weekday hours old (limit 50)")
     tables[name] = (rates, when, live)
     rows.append(f"{name:26} data {when:%Y-%m-%d %H:%M} UTC ({age_h:4.1f}h)  AUD/HKD {rates['HKD'] / rates['AUD']:.4f}")
+
+problems = main_problems
+# A fallback's own faults only matter when the source it stands in for is failing too.
+for name, primary in FALLBACK.items():
+    own = [p for p in fallback_problems if p.startswith(name)]
+    if any(p.startswith(primary) for p in problems):
+        problems.extend(own)
+    else:
+        for p in own:
+            print(f"note (fallback, not failing the run): {p}")
 
 # Wise quotes one pair at a time, so it is compared pair by pair rather than merged into a table.
 wise = {}
