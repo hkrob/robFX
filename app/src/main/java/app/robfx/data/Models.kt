@@ -15,6 +15,8 @@ data class RateTable(
      * publishes once each afternoon, and a CDN can serve yesterday's file. Null means "as fresh as the fetch".
      */
     val dataAt: Long? = null,
+    /** The source follows the market through the day, rather than publishing one table a day. See [Consensus.LIVE_MS]. */
+    val intraday: Boolean = false,
 ) {
     val dataTime: Long get() = dataAt ?: fetchedAt
 }

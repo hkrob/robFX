@@ -158,9 +158,17 @@ for f, t in PAIRS:
     if (f, t) in wise:
         vals["Wise"] = wise[(f, t)][0]
     if len(vals) >= 2:
-        spread = (max(vals.values()) - min(vals.values())) / min(vals.values())
-        if spread > 0.01:
-            problems.append(f"{f}/{t}: live sources differ {spread:.2%}: {vals}")
+        # The app takes the median of the live sources, so one that lags is outvoted and only worth a note. It is a
+        # problem when there's no majority to outvote it - then the app's number may itself be the wrong one.
+        ordered = sorted(vals.values())
+        n = len(ordered)
+        mid = ordered[n // 2] if n % 2 else (ordered[n // 2 - 1] + ordered[n // 2]) / 2
+        agree = {k: v for k, v in vals.items() if abs(v - mid) / mid <= 0.005}
+        off = {k: f"{v / mid - 1:+.2%}" for k, v in vals.items() if k not in agree}
+        if len(agree) * 2 <= n:
+            problems.append(f"{f}/{t}: no majority among live sources: {vals}")
+        elif off:
+            print(f"note (outvoted, not failing the run): {f}/{t} {off} against {mid:.4f} from {sorted(agree)}")
 
 pages, jsd = tables.get("Currency-API (pages.dev)"), tables.get("Currency-API (jsDelivr)")
 if pages and jsd and jsd[1] < pages[1]:

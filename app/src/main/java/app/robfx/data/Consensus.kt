@@ -17,6 +17,14 @@ object Consensus {
      */
     const val LAG_MS = 18L * 60 * 60 * 1000
 
+    /**
+     * When at least two intraday sources have data this close to the freshest, only they vote. A daily table can be
+     * minutes old and still carry yesterday's rate, so "live" is the source's nature, not its timestamp. On 10 Dec 2026 AUD fell 1% in the
+     * afternoon: Coinbase and Wise had it, while the ECB's 15:00 fixing, ExchangeRate-API's midnight table and a lagging
+     * FloatRates were all inside [LAG_MS] and outvoted them, leaving AUD/HKD 0.5% high.
+     */
+    const val LIVE_MS = 2L * 60 * 60 * 1000
+
     /** Freshest data older than this, on a trading day, is flagged as delayed rather than passed off as current. */
     const val DELAYED_MS = 6L * 60 * 60 * 1000
 
@@ -39,7 +47,9 @@ object Consensus {
         val fresh = tables.filter { now - it.fetchedAt <= FRESH_MS }
         val pool = fresh.ifEmpty { tables }.filter { it.rates[from] != null && it.rates[to] != null }
         val newest = pool.maxOfOrNull { it.dataTime } ?: return null
-        val use = pool.filter { newest - it.dataTime <= LAG_MS }
+        val current = pool.filter { newest - it.dataTime <= LAG_MS }
+        val live = current.filter { it.intraday && newest - it.dataTime <= LIVE_MS }
+        val use = if (live.size >= 2) live else current
 
         val per = LinkedHashMap<String, Double>()
         for (t in use) {

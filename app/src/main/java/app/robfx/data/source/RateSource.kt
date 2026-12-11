@@ -162,7 +162,7 @@ class WiseQuotes(private val http: Http, private val clock: () -> Long = System:
         val o = json.parseToJsonElement(body).jsonObject
         val v = o["value"]?.jsonPrimitive?.doubleOrNull?.takeIf { it > 0 } ?: return null
         val at = o["time"]?.jsonPrimitive?.content?.toLongOrNull()
-        return RateTable(name, clock(), null, mapOf(from to 1.0, to to v), at?.let { minOf(it, clock()) })
+        return RateTable(name, clock(), null, mapOf(from to 1.0, to to v), at?.let { minOf(it, clock()) }, intraday = true)
     }
 }
 
@@ -188,7 +188,7 @@ class FloatRatesSource(private val http: Http, private val clock: () -> Long = S
             }
         } + ("USD" to 1.0)
         require(rates.size > 20) { "FloatRates returned ${rates.size} currencies" }
-        return RateTable(name, clock(), null, rates, at?.let { minOf(it, clock()) })
+        return RateTable(name, clock(), null, rates, at?.let { minOf(it, clock()) }, intraday = true)
     }
 }
 
@@ -210,6 +210,6 @@ class CoinbaseSource(private val http: Http, private val clock: () -> Long = Sys
             }
         } + ("USD" to 1.0)
         require(rates.size > 20) { "Coinbase returned ${rates.size} currencies" }
-        return RateTable(name, clock(), null, rates)
+        return RateTable(name, clock(), null, rates, intraday = true)
     }
 }

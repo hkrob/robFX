@@ -241,7 +241,14 @@ private fun SettingsSheet(vm: ConverterViewModel, onAlerts: () -> Unit, updateFi
                                 // The age of the numbers, not of the download: a daily feed fetched a minute ago can hold yesterday's rates.
                                 (src.dataAt ?: src.updatedAt)?.let { append(" · data ${ago(it)}") }
                                 val newest = pair?.updatedAt
-                                if (perSource == null && newest != null && src.dataAt != null && newest - src.dataAt > app.robfx.data.Consensus.LAG_MS) append(" · behind, not used")
+                                if (perSource == null && newest != null && src.dataAt != null) {
+                                    val lag = newest - src.dataAt
+                                    if (lag > app.robfx.data.Consensus.LAG_MS) {
+                                        append(" · behind, not used")
+                                    } else if (lag > app.robfx.data.Consensus.LIVE_MS) {
+                                        append(" · not used while live sources are current")
+                                    }
+                                }
                             },
                             color = pal.subtext, fontSize = 13.sp,
                         )

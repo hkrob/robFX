@@ -3,6 +3,10 @@
 Newest first. Each "## version" section is used for that version's GitHub release notes
 and for "What's new" on the app's About tab, so write it for people, not for developers.
 
+## 1.9.4
+- Fixed: after a sharp move during the day, the rate could lag the market. On 10 Dec AUD fell 1% in the afternoon, and the once-a-day sources outvoted the live ones, leaving AUD/HKD about 0.5% high. While at least two live sources are current, they now decide the rate on their own.
+- Settings → Data sources marks a daily source as "not used while live sources are current".
+
 ## 1.9.3
 - Added Wise's live mid-market rate as a sixth source. It updates every minute and counts as one vote among several, for the pairs you use: the converter, Markets and your alerts.
 

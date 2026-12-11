@@ -75,6 +75,32 @@ class ConsensusTest {
         assertEquals(Quality.Divergent, p.quality)
     }
 
+    @Test fun liveSourcesDecideWhenTwoOrMoreAreCurrent() {
+        // 11 Dec 2026, 00:19 UTC, AUD/HKD per source after AUD fell 1% the previous afternoon. FloatRates' timestamp was
+        // current but its rate wasn't, so it is outvoted by the two live sources that had moved.
+        val h = 3_600_000L
+        val min = 60_000L
+        fun tab(name: String, audHkd: Double, dataAgo: Long, live: Boolean = false) =
+            RateTable(name, now, null, mapOf("USD" to 1.0, "AUD" to 1.5, "HKD" to 1.5 * audHkd), dataAt = now - dataAgo, intraday = live)
+        // ExchangeRate-API's daily table had just been published, so its timestamp was minutes old too.
+        val tables = listOf(
+            tab("ecb", 5.1564, 9 * h + 19 * min), tab("er", 5.1145, 17 * min), tab("fawaz", 5.1486, 24 * h),
+            tab("coinbase", 5.0886, 0, live = true), tab("floatrates", 5.1457, 84 * min, live = true), tab("Wise", 5.0892, 0, live = true),
+        )
+        val p = Consensus.pair(tables, "AUD", "HKD", now)!!
+        assertEquals(setOf("coinbase", "floatrates", "Wise"), p.perSource.keys)
+        assertEquals(5.0892, p.rate, 1e-9)
+        assertEquals(Quality.Divergent, p.quality)
+    }
+
+    @Test fun oneLiveSourceDoesNotSilenceTheRest() {
+        val h = 3_600_000L
+        fun tab(name: String, hkd: Double, dataAgo: Long, live: Boolean = false) =
+            RateTable(name, now, null, mapOf("USD" to 1.0, "HKD" to hkd), dataAt = now - dataAgo, intraday = live)
+        val p = Consensus.pair(listOf(tab("a", 7.80, 8 * h), tab("b", 7.81, 8 * h), tab("live", 7.90, 0, live = true)), "USD", "HKD", now)!!
+        assertEquals(3, p.perSource.size)
+    }
+
     @Test fun oldDataOnATradingDayIsFlaggedAsDelayed() {
         // Wednesday 25 Nov 2026 11:00 UTC; every source is 8h behind.
         val wed = java.time.Instant.parse("2026-11-25T11:00:00Z").toEpochMilli()
