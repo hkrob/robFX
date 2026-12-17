@@ -3,6 +3,9 @@
 Newest first. Each "## version" section is used for that version's GitHub release notes
 and for "What's new" on the app's About tab, so write it for people, not for developers.
 
+## 1.9.5
+- The chart now has labelled gridlines at round values (for example 0.64, 0.66, 0.68), so you can read a rate off the line at a glance. The small chart keeps its high and low labels.
+
 ## 1.9.4
 - Fixed: after a sharp move during the day, the rate could lag the market. On 10 Dec AUD fell 1% in the afternoon, and the once-a-day sources outvoted the live ones, leaving AUD/HKD about 0.5% high. While at least two live sources are current, they now decide the rate on their own.
 - Settings → Data sources marks a daily source as "not used while live sources are current".
