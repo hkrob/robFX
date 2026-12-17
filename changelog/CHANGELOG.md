@@ -3,6 +3,11 @@
 Newest first. Each "## version" section is used for that version's GitHub release notes
 and for "What's new" on the app's About tab, so write it for people, not for developers.
 
+## 1.9.6
+- The chart now has dates along the bottom: days for a week, weeks for a month, months for 3 and 6 months, quarters for a year and years for 5 years, each with a faint guide line.
+- A dashed line marks where the range started, so you can see how far the rate has moved from it.
+- New Chart section in Settings to switch value labels, date labels and the starting line on or off.
+
 ## 1.9.5
 - The chart now has labelled gridlines at round values (for example 0.64, 0.66, 0.68), so you can read a rate off the line at a glance. The small chart keeps its high and low labels.
 
