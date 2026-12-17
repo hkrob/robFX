@@ -3,6 +3,12 @@
 Newest first. Each "## version" section is used for that version's GitHub release notes
 and for "What's new" on the app's About tab, so write it for people, not for developers.
 
+## 1.9.7
+- Widgets: make a single-pair widget taller and it shows a full chart with values, dates and the starting line, following Settings → Chart.
+- Updates install more reliably in the background: a download that gets interrupted starts again instead of sticking at 100%, and from Android 12 most updates need no tap at all.
+- After an update installs in the background, a notification tells you which version you're now on.
+- A downloaded update is checked against robFX's own signing key before it's installed.
+
 ## 1.9.6
 - The chart now has dates along the bottom: days for a week, weeks for a month, months for 3 and 6 months, quarters for a year and years for 5 years, each with a faint guide line.
 - A dashed line marks where the range started, so you can see how far the rate has moved from it.
