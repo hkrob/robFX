@@ -190,7 +190,7 @@ private fun SettingsSheet(vm: ConverterViewModel, onAlerts: () -> Unit, updateFi
         val updates: LazyListScope.() -> Unit = {
             item { Header("Updates") }
             item { UpdateRow(vm, highlight = updateFirst) }
-            item { ToggleRow("Update automatically", "Check every few hours and download new versions. Android still asks you to confirm the install.", s.autoUpdate, vm::setAutoUpdate) }
+            item { ToggleRow("Update automatically", "Check every few hours and install new versions in the background. Android may ask you to confirm the first one.", s.autoUpdate, vm::setAutoUpdate) }
         }
         LazyColumn(Modifier.weight(1f)) {
             if (updateFirst) updates()

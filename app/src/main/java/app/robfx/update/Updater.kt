@@ -103,6 +103,8 @@ class Updater(private val context: Context, private val settings: SettingsStore)
             if (info.sha256 != null && info.sha256 != sha) throw IOException("Download failed its checksum")
             verifyArchive(file)
             _state.value = UpdateState.Installing(info)
+            // Installed while nobody was looking: say so afterwards, from the new version (see UpdatedReceiver).
+            UpdatedReceiver.markBackground(context, if (visible) null else info.version)
             withContext(Dispatchers.IO) { commit(file) }
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
@@ -138,13 +140,31 @@ class Updater(private val context: Context, private val settings: SettingsStore)
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
-    /** The file must really be this app, and newer. (Android also refuses a different signing key at install time.) */
+    /**
+     * The file must really be this app, newer, and signed with the same key. Android would refuse a different key at
+     * install time anyway, but only after a confirm dialog and with a vague error; checking first gives a clear reason
+     * and never offers an install that can't succeed.
+     */
     private fun verifyArchive(file: File) {
         val pm = context.packageManager
-        val archive = pm.getPackageArchiveInfo(file.path, 0) ?: throw IOException("Downloaded file isn't a valid APK")
+        val archive = pm.getPackageArchiveInfo(file.path, SIGNATURE_FLAGS) ?: throw IOException("Downloaded file isn't a valid APK")
         if (archive.packageName != context.packageName) throw IOException("Downloaded APK is for a different app")
-        val installed = pm.getPackageInfo(context.packageName, 0)
+        val installed = pm.getPackageInfo(context.packageName, SIGNATURE_FLAGS)
         if (PackageInfoCompat.getLongVersionCode(archive) <= PackageInfoCompat.getLongVersionCode(installed)) throw IOException("Downloaded APK isn't newer than this one")
+        val mine = signers(installed)
+        if (mine.isNotEmpty() && signers(archive).none { it in mine }) throw IOException("Downloaded APK is signed with a different key")
+    }
+
+    /** SHA-256 of each signing certificate, including any earlier ones a rotated key vouches for. */
+    @Suppress("DEPRECATION")
+    private fun signers(info: android.content.pm.PackageInfo): Set<String> {
+        val certs = if (Build.VERSION.SDK_INT >= 28) {
+            info.signingInfo?.let { if (it.hasMultipleSigners()) it.apkContentsSigners else it.signingCertificateHistory }
+        } else {
+            info.signatures
+        }
+        val sha = MessageDigest.getInstance("SHA-256")
+        return certs.orEmpty().map { c -> sha.digest(c.toByteArray()).joinToString("") { "%02x".format(it) } }.toSet()
     }
 
     private fun commit(file: File) {
@@ -189,6 +209,9 @@ class Updater(private val context: Context, private val settings: SettingsStore)
     }
 
     companion object {
+        @Suppress("DEPRECATION")
+        private val SIGNATURE_FLAGS =
+            if (Build.VERSION.SDK_INT >= 28) android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES else android.content.pm.PackageManager.GET_SIGNATURES
         const val LATEST = "https://api.github.com/repos/hkrob/robFX/releases/latest"
     }
 }
