@@ -36,6 +36,10 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -184,13 +188,24 @@ private fun ChartCanvas(
     val accent = when { net > span * 0.02 -> pal.positive; net < -span * 0.02 -> pal.negative; else -> pal.accent }
     val grid = pal.key
 
+    // Round-valued gridlines, labelled in a gutter on the left. A condensed chart keeps its min/max hairlines instead:
+    // its high and low are already printed on them, and there's no room for a column of numbers too.
+    val ticks = remember(lo, hi, tight) { if (tight) null else ChartAxis.ticks(lo, hi) }?.takeIf { it.values.isNotEmpty() }
+    val measurer = rememberTextMeasurer()
+    val labelStyle = TextStyle(color = pal.subtext, fontSize = 10.sp)
+    val labels = remember(ticks, labelStyle) { ticks?.labels?.map { measurer.measure(it, labelStyle) }.orEmpty() }
+    val density = LocalDensity.current
+    val edge = with(density) { 14.dp.toPx() }
+    // Left inset of the series: the widest label plus a gap, or the plain edge inset when there are no labels.
+    val padL = labels.maxOfOrNull { it.size.width }?.let { it + with(density) { 16.dp.toPx() } } ?: edge
+
     Canvas(
         Modifier
             .fillMaxSize()
-            .pointerInput(points) {
+            .pointerInput(points, padL) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
-                    fun at(x: Float) = (((x - 14.dp.toPx()) / (size.width - 28.dp.toPx())) * (points.size - 1)).toInt().coerceIn(0, points.size - 1)
+                    fun at(x: Float) = (((x - padL) / (size.width - padL - edge)) * (points.size - 1)).toInt().coerceIn(0, points.size - 1)
                     setScrub(at(down.position.x))
                     onScrub()
                     horizontalDrag(down.id) { ch ->
@@ -202,18 +217,29 @@ private fun ChartCanvas(
                 }
             },
     ) {
-        val padV = (if (tight) 5.dp else 10.dp).toPx()
-        // Inset the series so the end-point marker isn't sliced by the screen edge; grid lines still run edge to edge.
-        val padH = 14.dp.toPx()
-        val w = size.width - padH * 2
+        // Enough vertical room that a label centred on the top or bottom gridline isn't clipped.
+        val padV = (if (tight) 5.dp else 12.dp).toPx()
+        // Inset the series so the end-point marker isn't sliced by the screen edge.
+        val padH = padL
+        val w = size.width - padL - edge
         val h = size.height - padV * 2
         fun x(i: Int) = padH + if (points.size == 1) 0f else i.toFloat() / (points.size - 1) * w
         fun y(v: Double) = padV + (1 - ((v - lo) / span)).toFloat() * h
 
-        // Hairline grid at min / mid / max: structure without chart-junk.
-        for (f in if (tight) listOf(0f, 1f) else listOf(0f, 0.5f, 1f)) {
-            val gy = padV + f * h
-            drawLine(grid, Offset(0f, gy), Offset(size.width, gy), strokeWidth = 1.dp.toPx())
+        if (ticks == null) {
+            // Condensed: hairlines at min and max, which the high/low tags sit on.
+            for (f in listOf(0f, 1f)) {
+                val gy = padV + f * h
+                drawLine(grid, Offset(0f, gy), Offset(size.width, gy), strokeWidth = 1.dp.toPx())
+            }
+        } else {
+            ticks.values.forEachIndexed { i, v ->
+                val gy = y(v)
+                drawLine(grid, Offset(padL - 6.dp.toPx(), gy), Offset(size.width, gy), strokeWidth = 1.dp.toPx())
+                val label = labels[i]
+                // Right-aligned against the gutter, centred on its line.
+                drawText(label, topLeft = Offset(padL - 10.dp.toPx() - label.size.width, gy - label.size.height / 2f))
+            }
         }
 
         val line = Path().apply {
@@ -231,7 +257,7 @@ private fun ChartCanvas(
             lineTo(padH + w, size.height); lineTo(padH, size.height); close()
         }
 
-        clipRect(right = padH + w * reveal + if (reveal >= 1f) padH else 0f) {
+        clipRect(right = padH + w * reveal + if (reveal >= 1f) edge else 0f) {
             drawPath(fill, Brush.verticalGradient(listOf(accent.copy(alpha = 0.28f), accent.copy(alpha = 0f))))
             drawPath(line, accent, style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
