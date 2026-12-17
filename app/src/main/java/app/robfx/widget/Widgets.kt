@@ -72,6 +72,10 @@ import java.util.Date
 data class PairModel(
     val from: String, val to: String, val amount: Double, val rate: Double?, val change: Double?,
     val series: List<Double>?, val updatedAt: Long?, val stale: Boolean,
+    /** Dates for [series], for the tall widget's date labels; null when not known. */
+    val dates: List<LocalDate>? = null,
+    val range: app.robfx.data.Range = app.robfx.data.Range.W1,
+    val chart: app.robfx.ui.ChartStyle = app.robfx.ui.ChartStyle(),
 )
 
 data class ListRow(val from: String, val to: String, val rate: Double?, val change: Double?)
@@ -184,6 +188,8 @@ fun sparkBitmap(values: List<Double>, widthPx: Int, heightPx: Int, up: Boolean):
     return bmp
 }
 
+private fun Color.toArgbInt(): Int = android.graphics.Color.argb(255, (red * 255).toInt(), (green * 255).toInt(), (blue * 255).toInt())
+
 @Composable
 private fun Frame(cfg: WidgetConfig, action: Action, content: @Composable (WidgetColors) -> Unit) {
     GlanceTheme {
@@ -211,6 +217,42 @@ fun PairContent(cfg: WidgetConfig, m: PairModel, size: DpSize, density: Float, a
     }
     val title = "${label(m.from, cfg.showFlags)} → ${label(m.to, cfg.showFlags)}"
     val change = if (cfg.showChange) m.change else null
+    val series = m.series
+    // Tall enough for a real chart: a labelled one under the rate, instead of the sparkline beside it.
+    val chartH = size.height.value - 24 - 18 - 38 - (if (cfg.showUpdated) 16 else 0)
+    if (cfg.showSpark && series != null && series.size >= 2 && size.width >= 200.dp && chartH >= 70) {
+        Column(GlanceModifier.fillMaxSize()) {
+            Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(title, style = TextStyle(color = c.sub, fontSize = 12.sp, fontWeight = FontWeight.Bold), maxLines = 1, modifier = GlanceModifier.defaultWeight())
+                ChangeText(change)
+                if (change != null) Text("  ${cfg.period.label.lowercase()}", style = TextStyle(color = c.sub, fontSize = 11.sp), maxLines = 1)
+            }
+            Text(value, style = TextStyle(color = c.accent, fontSize = 28.sp, fontWeight = FontWeight.Medium), maxLines = 1)
+            val chartW = size.width.value - 28
+            val dark = cfg.theme == WidgetTheme.Black || cfg.theme == WidgetTheme.Dark ||
+                (cfg.theme != WidgetTheme.Light && (androidx.glance.LocalContext.current.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES)
+            val up = series.last() >= series.first()
+            Image(
+                provider = ImageProvider(
+                    chartBitmap(
+                        series, m.dates, m.range, (chartW * density).toInt(), (chartH * density).toInt(), density,
+                        lineColor = (if (up) Up else Down).toArgbInt(),
+                        labelColor = if (dark) 0xFF9A9EA8.toInt() else 0xFF62666E.toInt(),
+                        style = m.chart,
+                    ),
+                ),
+                contentDescription = "Chart of ${m.from}/${m.to}",
+                modifier = GlanceModifier.width(chartW.dp).height(chartH.dp).padding(top = 4.dp),
+            )
+            if (cfg.showUpdated) {
+                Row(GlanceModifier.fillMaxWidth()) {
+                    Spacer(GlanceModifier.defaultWeight())
+                    Text(timeText(m.updatedAt, m.stale), style = TextStyle(color = c.sub, fontSize = 11.sp), maxLines = 1)
+                }
+            }
+        }
+        return@Frame
+    }
     if (size.height < 90.dp) {
         // One row tall: everything on a single line.
         Row(GlanceModifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
@@ -228,7 +270,6 @@ fun PairContent(cfg: WidgetConfig, m: PairModel, size: DpSize, density: Float, a
             }
             Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(value, style = TextStyle(color = c.accent, fontSize = (if (value.length > 9) 22 else 28).sp, fontWeight = FontWeight.Medium), maxLines = 1, modifier = GlanceModifier.defaultWeight())
-                val series = m.series
                 if (cfg.showSpark && series != null && series.size >= 2 && size.width >= 170.dp) {
                     val w = 64
                     val h = 28
@@ -257,9 +298,15 @@ class PairWidget : GlanceAppWidget() {
         val c = context.container
         val cfg = Widgets.configFor(context, id, WidgetType.Single)
         val pair = c.rates.pair(cfg.from, cfg.to)
-        val series = if (cfg.showSpark || cfg.showChange) c.widgetSeries.get(cfg.from, cfg.to, cfg.period) else null
+        val points = if (cfg.showSpark || cfg.showChange) c.widgetSeries.points(cfg.from, cfg.to, cfg.period) else null
+        val series = points?.values
         val shown = if (cfg.period == WidgetPeriod.Day) series?.takeLast(5) else series
-        val model = PairModel(cfg.from, cfg.to, cfg.amountValue, pair?.rate, WidgetMath.change(series, cfg.period), shown, pair?.updatedAt, pair?.quality == Quality.Stale)
+        val shownDates = if (cfg.period == WidgetPeriod.Day) points?.dates?.takeLast(5) else points?.dates
+        val s = c.settings.settings.first()
+        val model = PairModel(
+            cfg.from, cfg.to, cfg.amountValue, pair?.rate, WidgetMath.change(series, cfg.period), shown, pair?.updatedAt, pair?.quality == Quality.Stale,
+            dates = shownDates, range = cfg.period.range, chart = app.robfx.ui.ChartStyle(s.chartValues, s.chartDates, s.chartBaseline),
+        )
         val density = context.resources.displayMetrics.density
         provideContent { PairContent(cfg, model, LocalSize.current, density, tapAction(cfg, cfg.from, cfg.to)) }
     }

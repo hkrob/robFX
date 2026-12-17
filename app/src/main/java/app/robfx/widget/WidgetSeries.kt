@@ -19,7 +19,7 @@ import java.io.File
  */
 class WidgetSeries(context: Context, private val history: HistoryRepository, private val clock: () -> Long = System::currentTimeMillis) {
     @Serializable
-    data class Entry(val at: Long, val values: List<Double>)
+    data class Entry(val at: Long, val values: List<Double>, val days: List<Long> = emptyList())
 
     private val file = File(context.filesDir, "widget_series.json")
     private val mutex = Mutex()
@@ -27,23 +27,31 @@ class WidgetSeries(context: Context, private val history: HistoryRepository, pri
 
     private fun read(): Map<String, Entry> = runCatching { json.decodeFromString(serializer, file.readText()) }.getOrDefault(emptyMap())
 
-    suspend fun get(from: String, to: String, period: WidgetPeriod): List<Double>? = withContext(Dispatchers.IO) {
+    suspend fun get(from: String, to: String, period: WidgetPeriod): List<Double>? = points(from, to, period)?.values
+
+    /** Values with their dates; [Points.dates] is null for an entry cached before dates were kept. */
+    data class Points(val values: List<Double>, val dates: List<java.time.LocalDate>?)
+
+    suspend fun points(from: String, to: String, period: WidgetPeriod): Points? = withContext(Dispatchers.IO) {
         val key = "$from/$to/${period.range.name}"
         val cached = mutex.withLock { read()[key] }
-        if (cached != null && clock() - cached.at < FRESH_MS) return@withContext cached.values
+        if (cached != null && clock() - cached.at < FRESH_MS) return@withContext cached.toPoints()
 
-        val fetched = withTimeoutOrNull(FETCH_TIMEOUT_MS) { history.load(from, to, period.range).getOrNull() }?.map { it.value }
+        val fetched = withTimeoutOrNull(FETCH_TIMEOUT_MS) { history.load(from, to, period.range).getOrNull() }
         if (fetched != null && fetched.size >= 2) {
+            val entry = Entry(clock(), fetched.map { it.value }, fetched.map { it.date.toEpochDay() })
             mutex.withLock {
                 // Drop entries nobody has asked for in a month so the file can't grow without bound.
                 val kept = read().filterValues { clock() - it.at < 30L * 24 * 3_600_000 }
-                runCatching { file.writeText(json.encodeToString(serializer, kept + (key to Entry(clock(), fetched)))) }
+                runCatching { file.writeText(json.encodeToString(serializer, kept + (key to entry))) }
             }
-            fetched
+            entry.toPoints()
         } else {
-            cached?.values
+            cached?.toPoints()
         }
     }
+
+    private fun Entry.toPoints() = Points(values, days.takeIf { it.size == values.size }?.map(java.time.LocalDate::ofEpochDay))
 
     companion object {
         const val FRESH_MS = 3L * 3_600_000

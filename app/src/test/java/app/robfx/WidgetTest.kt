@@ -210,6 +210,12 @@ class WidgetRenderTest {
         render("widget_pair_light_amount", 200, 120) {
             PairContent(WidgetConfig(theme = WidgetTheme.Light, amount = "100"), pairModel.copy(amount = 100.0, change = -0.012, series = series.reversed()), DpSize(200.dp, 120.dp), 2.625f, open)
         }
+        // A month of weekdays, as the widget's Month period would cache it.
+        val days = generateSequence(java.time.LocalDate.parse("2026-11-17")) { it.plusDays(1) }.take(31).filter { it.dayOfWeek.value <= 5 }.toList()
+        val month = days.mapIndexed { i, _ -> 7.80 + 0.04 * kotlin.math.sin(i / 3.0) + i * 0.002 }
+        val tall = pairModel.copy(series = month, dates = days, range = app.robfx.data.Range.M1, change = month.last() / month.first() - 1)
+        render("widget_pair_chart_dark", 280, 220) { PairContent(WidgetConfig(theme = WidgetTheme.Dark), tall, DpSize(280.dp, 220.dp), 2.625f, open) }
+        render("widget_pair_chart_light", 280, 220) { PairContent(WidgetConfig(theme = WidgetTheme.Light), tall, DpSize(280.dp, 220.dp), 2.625f, open) }
         render("widget_pair_row", 220, 52) { PairContent(WidgetConfig(theme = WidgetTheme.Dark, transparency = 30), pairModel, DpSize(220.dp, 52.dp), 2.625f, open) }
         render("widget_watchlist", 260, 190) { WatchlistContent(WidgetConfig(WidgetType.Watchlist, transparency = 30), listModel, DpSize(260.dp, 190.dp), open) }
         render("widget_watchlist_narrow", 180, 120) { WatchlistContent(WidgetConfig(WidgetType.Watchlist, theme = WidgetTheme.Light), listModel, DpSize(180.dp, 120.dp), open) }
