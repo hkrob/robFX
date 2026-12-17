@@ -210,6 +210,11 @@ private fun SettingsSheet(vm: ConverterViewModel, onAlerts: () -> Unit, updateFi
             if (Build.VERSION.SDK_INT >= 31) item { ToggleRow("Material You colours", "Take the accent from your wallpaper", s.dynamicColor, vm::setDynamic) }
             item { ToggleRow("Haptics", "Key presses and chart scrubbing", s.haptics, vm::setHaptics) }
 
+            item { Header("Chart") }
+            item { ToggleRow("Value labels", "Gridlines at round values, labelled on the left", s.chartValues, vm::setChartValues) }
+            item { ToggleRow("Date labels", "Days, weeks, months or years along the bottom", s.chartDates, vm::setChartDates) }
+            item { ToggleRow("Starting value line", "A dashed line where the range began, to read the change against", s.chartBaseline, vm::setChartBaseline) }
+
             item { Header("Decimals") }
             item { DecimalsRow("Rates", "Markets, the converter's rate line and the chart", s.rateDecimals, vm::setRateDecimals) }
             item { DecimalsRow("Converted amounts", "The converter's result", s.amountDecimals, vm::setAmountDecimals) }

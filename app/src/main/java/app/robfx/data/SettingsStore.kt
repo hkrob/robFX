@@ -28,6 +28,10 @@ data class Settings(
     val autoUpdate: Boolean = true,
     val sort: app.robfx.WatchSort = app.robfx.WatchSort.Custom,
     val sortDescending: Boolean = false,
+    /** The chart's optional parts (Settings -> Chart). */
+    val chartValues: Boolean = true,
+    val chartDates: Boolean = true,
+    val chartBaseline: Boolean = true,
 )
 
 @Serializable
@@ -80,6 +84,9 @@ class SettingsStore(private val context: Context) {
         val theme = stringPreferencesKey("theme")
         val dynamic = booleanPreferencesKey("dynamic")
         val haptics = booleanPreferencesKey("haptics")
+        val chartValues = booleanPreferencesKey("chart_values")
+        val chartDates = booleanPreferencesKey("chart_dates")
+        val chartBaseline = booleanPreferencesKey("chart_baseline")
         val rateDecimals = androidx.datastore.preferences.core.intPreferencesKey("decimals_rate")
         val amountDecimals = androidx.datastore.preferences.core.intPreferencesKey("decimals_amount")
         val unitDecimals = androidx.datastore.preferences.core.intPreferencesKey("decimals_unit")
@@ -109,6 +116,9 @@ class SettingsStore(private val context: Context) {
             theme = p[K.theme]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: ThemeMode.System,
             dynamicColor = p[K.dynamic] ?: false,
             haptics = p[K.haptics] ?: true,
+            chartValues = p[K.chartValues] ?: true,
+            chartDates = p[K.chartDates] ?: true,
+            chartBaseline = p[K.chartBaseline] ?: true,
             rateDecimals = p[K.rateDecimals] ?: app.robfx.calc.Format.AUTO,
             amountDecimals = p[K.amountDecimals] ?: app.robfx.calc.Format.AUTO,
             unitDecimals = p[K.unitDecimals] ?: app.robfx.calc.Format.AUTO,
@@ -214,6 +224,9 @@ class SettingsStore(private val context: Context) {
     suspend fun lastNotifiedVersion(): String? = context.dataStore.data.map { it[K.lastNotified] }.first()
     suspend fun setLastNotifiedVersion(v: String) = context.dataStore.edit { it[K.lastNotified] = v }
     suspend fun setHaptics(v: Boolean) = context.dataStore.edit { it[K.haptics] = v }
+    suspend fun setChartValues(v: Boolean) = context.dataStore.edit { it[K.chartValues] = v }
+    suspend fun setChartDates(v: Boolean) = context.dataStore.edit { it[K.chartDates] = v }
+    suspend fun setChartBaseline(v: Boolean) = context.dataStore.edit { it[K.chartBaseline] = v }
     suspend fun setRateDecimals(v: Int) = context.dataStore.edit { it[K.rateDecimals] = v }
     suspend fun setAmountDecimals(v: Int) = context.dataStore.edit { it[K.amountDecimals] = v }
     suspend fun setUnitDecimals(v: Int) = context.dataStore.edit { it[K.unitDecimals] = v }

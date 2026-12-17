@@ -1,9 +1,11 @@
 package app.robfx
 
+import app.robfx.data.Range
 import app.robfx.ui.ChartAxis
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalDate
 import java.util.Locale
 
 class ChartAxisTest {
@@ -40,5 +42,41 @@ class ChartAxisTest {
     @Test fun noRangeMeansNoLines() {
         assertTrue(ChartAxis.ticks(7.8, 7.8).values.isEmpty())
         assertTrue(ChartAxis.ticks(Double.NaN, 1.0).values.isEmpty())
+    }
+
+    private fun days(from: String, to: String) =
+        generateSequence(LocalDate.parse(from)) { it.plusDays(1) }.takeWhile { !it.isAfter(LocalDate.parse(to)) }.toList()
+
+    @Test fun sixMonthsAreLabelledByMonthWithTheYearOnJanuary() {
+        val ticks = ChartAxis.dateTicks(days("2026-10-17", "2027-04-16"), Range.M6, en)
+        assertEquals(listOf("Nov", "Dec", "2027", "Feb", "Mar", "Apr"), ticks.map { it.label })
+    }
+
+    @Test fun aTickSitsOnTheFirstPointOfItsPeriod() {
+        val d = days("2026-11-17", "2026-12-17")
+        val ticks = ChartAxis.dateTicks(d, Range.M6, en)
+        assertEquals(listOf(LocalDate.parse("2026-12-01")), ticks.map { d[it.index] })
+    }
+
+    @Test fun aMonthIsLabelledWeeklyFromMonday() {
+        val d = days("2026-11-17", "2026-12-17")
+        val ticks = ChartAxis.dateTicks(d, Range.M1, en)
+        assertTrue(ticks.all { d[it.index].dayOfWeek == java.time.DayOfWeek.MONDAY })
+        assertEquals("23 Nov", ticks.first().label)
+    }
+
+    @Test fun aWeekLabelsEveryDayIncludingTheFirst() {
+        val ticks = ChartAxis.dateTicks(days("2026-12-10", "2026-12-16"), Range.W1, en)
+        assertEquals(listOf("Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"), ticks.map { it.label })
+    }
+
+    @Test fun fiveYearsAreLabelledByYear() {
+        val d = days("2021-12-17", "2026-12-17").filterIndexed { i, _ -> i % 7 == 0 }
+        assertEquals(listOf("2022", "2023", "2024", "2025", "2026"), ChartAxis.dateTicks(d, Range.Y5, en).map { it.label })
+    }
+
+    @Test fun oneYearIsLabelledByQuarter() {
+        val labels = ChartAxis.dateTicks(days("2025-12-17", "2026-12-17"), Range.Y1, en).map { it.label }
+        assertEquals(listOf("2026", "Apr", "Jul", "Oct"), labels)
     }
 }

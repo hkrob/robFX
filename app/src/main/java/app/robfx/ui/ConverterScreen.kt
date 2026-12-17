@@ -189,6 +189,7 @@ fun ConverterContent(ui: ConverterUi, actions: ConverterActions) {
                 onScrub = onScrub,
                 showHeader = !tight,
                 decimals = settings.rateDecimals,
+                style = ChartStyle(settings.chartValues, settings.chartDates, settings.chartBaseline),
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()

@@ -1,7 +1,11 @@
 package app.robfx.ui
 
+import app.robfx.data.Range
 import java.math.BigDecimal
 import java.text.NumberFormat
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.temporal.IsoFields
 import java.util.Locale
 
 /**
@@ -43,5 +47,40 @@ object ChartAxis {
             isGroupingUsed = true
         }
         return values.map { nf.format(it) }
+    }
+
+    data class DateTick(val index: Int, val label: String)
+
+    /**
+     * Where the date labels go: at each point where the series crosses into a new day (1W), week (1M), month (3M, 6M),
+     * quarter (1Y) or year (5Y). The first point gets one only on 1W - elsewhere it would sit on the chart's edge and say
+     * nothing the range button doesn't. Within a year's labels January shows the year instead, so a range that crosses
+     * New Year still says which year is which.
+     */
+    fun dateTicks(dates: List<LocalDate>, range: Range, locale: Locale = Locale.getDefault()): List<DateTick> {
+        if (dates.size < 2) return emptyList()
+        val day = DateTimeFormatter.ofPattern("EEE", locale)
+        val dayMonth = DateTimeFormatter.ofPattern("d MMM", locale)
+        val month = DateTimeFormatter.ofPattern("MMM", locale)
+        val year = DateTimeFormatter.ofPattern("yyyy", locale)
+        fun key(d: LocalDate): Any = when (range) {
+            Range.W1 -> d
+            Range.M1 -> d.get(IsoFields.WEEK_BASED_YEAR) * 100 + d.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR)
+            Range.M3, Range.M6 -> d.year * 100 + d.monthValue
+            Range.Y1 -> d.year * 10 + d.get(IsoFields.QUARTER_OF_YEAR)
+            Range.Y5 -> d.year
+        }
+        fun label(d: LocalDate): String = when (range) {
+            Range.W1 -> d.format(day)
+            Range.M1 -> d.format(dayMonth)
+            Range.M3, Range.M6, Range.Y1 -> if (d.monthValue == 1) d.format(year) else d.format(month)
+            Range.Y5 -> d.format(year)
+        }
+        return buildList {
+            if (range == Range.W1) add(DateTick(0, label(dates[0])))
+            for (i in 1 until dates.size) {
+                if (key(dates[i]) != key(dates[i - 1])) add(DateTick(i, label(dates[i])))
+            }
+        }
     }
 }

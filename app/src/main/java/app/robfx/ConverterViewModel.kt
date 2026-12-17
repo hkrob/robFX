@@ -277,6 +277,9 @@ class ConverterViewModel(app: Application, initial: Settings) : AndroidViewModel
     fun setAmountDecimals(v: Int) = viewModelScope.launch { c.settings.setAmountDecimals(v) }
     fun setUnitDecimals(v: Int) = viewModelScope.launch { c.settings.setUnitDecimals(v) }
     fun setHaptics(v: Boolean) = viewModelScope.launch { c.settings.setHaptics(v) }
+    fun setChartValues(v: Boolean) = viewModelScope.launch { c.settings.setChartValues(v) }
+    fun setChartDates(v: Boolean) = viewModelScope.launch { c.settings.setChartDates(v) }
+    fun setChartBaseline(v: Boolean) = viewModelScope.launch { c.settings.setChartBaseline(v) }
 
     fun addAlert(above: Boolean, target: Double, repeat: Boolean = false) {
         val s = settings.value

@@ -31,6 +31,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -65,6 +66,7 @@ fun RateChart(
     modifier: Modifier = Modifier,
     showHeader: Boolean = true,
     decimals: Int = Format.AUTO,
+    style: ChartStyle = ChartStyle(),
 ) {
     val fmt = { v: Double -> Format.number(v, decimals) { Format.rate(it) } }
     val pal = Pal.current
@@ -132,7 +134,7 @@ fun RateChart(
         ) {
             when {
                 points.size >= 2 -> {
-                    ChartCanvas(points, scrub, reveal.value, { scrub = it }, onScrub, tight = condensed)
+                    ChartCanvas(points, scrub, reveal.value, { scrub = it }, onScrub, tight = condensed, range = range, style = style)
                     if (condensed && hiLo != null) {
                         // Labels sit on the min and max hairlines, so the line's height can be read as a percentage.
                         val tag = Modifier.background(pal.bg.copy(alpha = 0.75f), RoundedCornerShape(4.dp)).padding(horizontal = 4.dp)
@@ -177,6 +179,8 @@ private fun ChartCanvas(
     setScrub: (Int?) -> Unit,
     onScrub: () -> Unit,
     tight: Boolean,
+    range: Range,
+    style: ChartStyle,
 ) {
     val pal = Pal.current
     val lo = points.minOf { it.value }
@@ -190,10 +194,15 @@ private fun ChartCanvas(
 
     // Round-valued gridlines, labelled in a gutter on the left. A condensed chart keeps its min/max hairlines instead:
     // its high and low are already printed on them, and there's no room for a column of numbers too.
-    val ticks = remember(lo, hi, tight) { if (tight) null else ChartAxis.ticks(lo, hi) }?.takeIf { it.values.isNotEmpty() }
+    val ticks = remember(lo, hi, tight, style.values) { if (tight || !style.values) null else ChartAxis.ticks(lo, hi) }?.takeIf { it.values.isNotEmpty() }
     val measurer = rememberTextMeasurer()
     val labelStyle = TextStyle(color = pal.subtext, fontSize = 10.sp)
     val labels = remember(ticks, labelStyle) { ticks?.labels?.map { measurer.measure(it, labelStyle) }.orEmpty() }
+    // Date labels under the plot. Like the value labels, the condensed chart has no room for them.
+    val dateTicks = remember(points, range, tight, style.dates) {
+        if (tight || !style.dates) emptyList() else ChartAxis.dateTicks(points.map { it.date }, range)
+    }
+    val dateLabels = remember(dateTicks, labelStyle) { dateTicks.map { measurer.measure(it.label, labelStyle) } }
     val density = LocalDensity.current
     val edge = with(density) { 14.dp.toPx() }
     // Left inset of the series: the widest label plus a gap, or the plain edge inset when there are no labels.
@@ -219,15 +228,34 @@ private fun ChartCanvas(
     ) {
         // Enough vertical room that a label centred on the top or bottom gridline isn't clipped.
         val padV = (if (tight) 5.dp else 12.dp).toPx()
+        // The strip under the plot that holds the date labels.
+        val dateBand = if (dateLabels.isEmpty()) 0f else dateLabels.maxOf { it.size.height } + 6.dp.toPx()
+        val plotBottom = size.height - dateBand
         // Inset the series so the end-point marker isn't sliced by the screen edge.
         val padH = padL
         val w = size.width - padL - edge
-        val h = size.height - padV * 2
+        val h = plotBottom - padV * 2
         fun x(i: Int) = padH + if (points.size == 1) 0f else i.toFloat() / (points.size - 1) * w
         fun y(v: Double) = padV + (1 - ((v - lo) / span)).toFloat() * h
 
+        if (dateLabels.isNotEmpty()) {
+            // Left to right, each label is kept only if it clears the one before it and both edges; a crowded range
+            // (a short week's worth of 1M labels on a narrow phone) thins itself rather than overprinting.
+            var lastRight = Float.NEGATIVE_INFINITY
+            val gap = 8.dp.toPx()
+            dateTicks.forEachIndexed { i, tick ->
+                val label = dateLabels[i]
+                val cx = x(tick.index)
+                val left = (cx - label.size.width / 2f).coerceAtLeast(0f)
+                if (left < lastRight + gap || left + label.size.width > size.width) return@forEachIndexed
+                lastRight = left + label.size.width
+                drawLine(grid, Offset(cx, padV), Offset(cx, plotBottom), strokeWidth = 1.dp.toPx())
+                drawText(label, topLeft = Offset(left, plotBottom + 4.dp.toPx()))
+            }
+        }
+
         if (ticks == null) {
-            // Condensed: hairlines at min and max, which the high/low tags sit on.
+            // Condensed, or value labels switched off: hairlines at min and max (the condensed high/low tags sit on them).
             for (f in listOf(0f, 1f)) {
                 val gy = padV + f * h
                 drawLine(grid, Offset(0f, gy), Offset(size.width, gy), strokeWidth = 1.dp.toPx())
@@ -254,7 +282,16 @@ private fun ChartCanvas(
         }
         val fill = Path().apply {
             addPath(line)
-            lineTo(padH + w, size.height); lineTo(padH, size.height); close()
+            lineTo(padH + w, plotBottom); lineTo(padH, plotBottom); close()
+        }
+
+        if (style.baseline && !tight) {
+            // Where the range started: the line's distance above or below it is the change printed in the header.
+            val by = y(points.first().value)
+            drawLine(
+                pal.subtext.copy(alpha = 0.55f), Offset(padH, by), Offset(padH + w, by), strokeWidth = 1.dp.toPx(),
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx())),
+            )
         }
 
         clipRect(right = padH + w * reveal + if (reveal >= 1f) edge else 0f) {
@@ -265,10 +302,13 @@ private fun ChartCanvas(
         val idx = scrub ?: (points.size - 1)
         if (scrub != null || reveal >= 1f) {
             val cx = x(idx); val cy = y(points[idx].value)
-            if (scrub != null) drawLine(accent.copy(alpha = 0.45f), Offset(cx, 0f), Offset(cx, size.height), strokeWidth = 1.dp.toPx())
+            if (scrub != null) drawLine(accent.copy(alpha = 0.45f), Offset(cx, 0f), Offset(cx, plotBottom), strokeWidth = 1.dp.toPx())
             drawCircle(accent.copy(alpha = 0.22f), radius = 10.dp.toPx(), center = Offset(cx, cy))
             drawCircle(accent, radius = 4.5.dp.toPx(), center = Offset(cx, cy))
             drawCircle(pal.bg, radius = 1.8.dp.toPx(), center = Offset(cx, cy))
         }
     }
 }
+
+/** The chart's optional parts, from Settings -> Chart. */
+data class ChartStyle(val values: Boolean = true, val dates: Boolean = true, val baseline: Boolean = true)
