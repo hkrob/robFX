@@ -107,12 +107,12 @@ class Updater(private val context: Context, private val settings: SettingsStore)
     }
 
     /** Starts the update (or joins the one already running) and waits for it. Cancelling the caller only stops the wait. */
-    suspend fun downloadAndInstall(info: UpdateInfo) {
-        val j = synchronized(this) { job?.takeIf { it.isActive } ?: scope.launch { install(info) }.also { job = it } }
+    suspend fun downloadAndInstall(info: UpdateInfo, background: Boolean = false) {
+        val j = synchronized(this) { job?.takeIf { it.isActive } ?: scope.launch { install(info, background) }.also { job = it } }
         j.join()
     }
 
-    private suspend fun install(info: UpdateInfo) {
+    private suspend fun install(info: UpdateInfo, background: Boolean) {
         if (!canInstall()) {
             _state.value = UpdateState.NeedsPermission(info)
             return
@@ -126,6 +126,11 @@ class Updater(private val context: Context, private val settings: SettingsStore)
             val sha = if (have) info.sha256 else withContext(app.robfx.data.source.NetworkDispatcher) { fetch(info, file) }
             if (info.sha256 != null && info.sha256 != sha) throw IOException("Download failed its checksum")
             verifyArchive(file)
+            // Opened while this was downloading: offer it instead of closing the app.
+            if (background && visible) {
+                _state.value = UpdateState.Available(info)
+                return
+            }
             _state.value = UpdateState.Installing(info)
             // Installed while nobody was looking: say so afterwards, from the new version (see UpdatedReceiver).
             UpdatedReceiver.markBackground(context, if (visible) null else info.version)

@@ -18,7 +18,7 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         // update banner meanwhile, and the next check picks it up.
         if (c.updater.visible) return Result.success()
         if (s.autoUpdate && canInstall) {
-            c.updater.downloadAndInstall(info)
+            c.updater.downloadAndInstall(info, background = true)
         } else if (c.settings.lastNotifiedVersion() != info.version) {
             Notifier.updateAvailable(applicationContext, info.version)
             c.settings.setLastNotifiedVersion(info.version)
