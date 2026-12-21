@@ -2,7 +2,7 @@ package app.robfx
 
 /** How the Markets list is ordered. [Custom] is the order pairs were added in. */
 enum class WatchSort(val label: String, val defaultDescending: Boolean) {
-    Custom("Added", false),
+    Custom("My order", false),
     Pair("A–Z", false),
     Change("Change", true),
     Rate("Rate", true),

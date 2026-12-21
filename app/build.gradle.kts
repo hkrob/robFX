@@ -18,8 +18,8 @@ android {
         applicationId = "app.robfx"
         minSdk = 26
         targetSdk = 37
-        versionCode = 32
-        versionName = "1.9.8"
+        versionCode = 33
+        versionName = "1.10.0"
     }
 
     signingConfigs {

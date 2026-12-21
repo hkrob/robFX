@@ -336,7 +336,7 @@ fun Sparkline(values: List<Double>, color: Color, modifier: Modifier = Modifier)
 private fun SortBar(sort: WatchSort, descending: Boolean, onTap: (WatchSort) -> Unit) {
     val pal = Pal.current
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text("SORT", color = pal.subtext, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, modifier = Modifier.padding(start = 8.dp, end = 4.dp))

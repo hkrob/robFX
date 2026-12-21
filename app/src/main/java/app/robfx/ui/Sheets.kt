@@ -414,6 +414,10 @@ private fun Alerts(vm: ConverterViewModel, requestNotifications: () -> Unit) {
     var edited by remember(on) { mutableStateOf(false) }
     val value = target.toDoubleOrNull()
     val now = pair?.rate
+    // Opened before the first rates arrived: fill the field in when they do, unless something was typed meanwhile.
+    androidx.compose.runtime.LaunchedEffect(on, now != null) {
+        if (now != null && !edited && target.isEmpty()) target = Format.rate(now).replace(",", "")
+    }
     // A target the rate has already passed would fire on the very next check: say so instead of accepting it.
     val met = value != null && now != null && app.robfx.data.AlertChecker.alreadyMet(above, value, now)
     var move by remember { mutableStateOf(false) }
@@ -497,6 +501,7 @@ private fun Alerts(vm: ConverterViewModel, requestNotifications: () -> Unit) {
                                 }.padding(horizontal = 20.dp, vertical = 12.dp),
                         ) { Text("Add", color = if (ok) pal.onAccent else pal.subtext, fontWeight = FontWeight.Bold) }
                     }
+                    if (pair == null) Text("Waiting for rates\u2026", color = pal.subtext, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
                     pair?.let {
                         val hint = when {
                             move && moveAdded -> "Added. It's in the list below."

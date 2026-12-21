@@ -3,6 +3,17 @@
 Newest first. Each "## version" section is used for that version's GitHub release notes
 and for "What's new" on the app's About tab, so write it for people, not for developers.
 
+## 1.10.0
+- Fixed: opening another pair could briefly draw its rate on the end of the previous pair's chart, and on a slow connection the wrong chart could stay.
+- Fixed: the weekly change in Markets and on widgets stopped at yesterday's rate. It now includes today's move, like the converter.
+- Fixed: the week lines and the chart went stale if the app stayed open for days or was started offline.
+- Fixed: an update could install, and close the app, while you were using it. It now waits until you've left.
+- Fixed: typing after "=" starts a new number instead of adding digits to the result.
+- The chart now leads with how far the rate has moved, in percent and in money. Touch the line to see any day's rate.
+- Markets: pull down to refresh, and put pairs in your own order with the arrows in edit mode.
+- Alerts can be set for any pair in Markets without opening it first, show how far they have to go, and tell you if notifications are off.
+- Tap the rate line in the converter to read it the other way round.
+
 ## 1.9.8
 - FloatRates now counts as a once-a-day source, like the ECB. It turned out to update only once a day, so treating it as live could pull the rate back towards yesterday's after a move.
 

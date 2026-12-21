@@ -126,7 +126,8 @@ class DecimalsScreenTest {
         rule.onNodeWithText("1 USD = 7.84 HKD").assertExists()
         rule.onNodeWithText("7,845").assertExists()
         // The chart's own readout follows the rate setting too.
-        rule.onNodeWithText("7.84").assertExists()
+        rule.onNodeWithText("H  7.84").assertExists()
+        rule.onNodeWithText("+0.04").assertExists()
     }
 
     @Test fun converterOnAutoIsUnchanged() {
