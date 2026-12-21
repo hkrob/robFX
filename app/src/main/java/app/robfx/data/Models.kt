@@ -53,6 +53,21 @@ data class SourceStatus(
 
 data class HistoryPoint(val date: LocalDate, val value: Double)
 
+/**
+ * The series ending at the live rate. Published history stops at the last published day, so a chart, a sparkline or a
+ * "change" built on it alone disagrees with the live rate beside it whenever the market has moved since.
+ */
+fun List<HistoryPoint>.withLive(rate: PairRate?): List<HistoryPoint> {
+    val last = lastOrNull()
+    if (rate == null || last == null) return this
+    val today = java.time.Instant.ofEpochMilli(rate.updatedAt).atZone(java.time.ZoneOffset.UTC).toLocalDate()
+    return when {
+        today > last.date -> this + HistoryPoint(today, rate.rate)
+        today == last.date -> dropLast(1) + HistoryPoint(today, rate.rate)
+        else -> this
+    }
+}
+
 enum class Range(val label: String, val days: Long) {
     W1("1W", 7), M1("1M", 30), M3("3M", 91), M6("6M", 182), Y1("1Y", 365), Y5("5Y", 1826),
 }

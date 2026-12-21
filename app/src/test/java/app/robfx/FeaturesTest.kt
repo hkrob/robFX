@@ -8,6 +8,7 @@ import app.robfx.data.ExportPeriod
 import app.robfx.data.HistoryPoint
 import app.robfx.data.RateCsv
 import app.robfx.data.SourceStatus
+import app.robfx.data.withLive
 import app.robfx.ui.offlineText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -121,5 +122,64 @@ class NewSheetsFlow : FlowBase() {
         rule.onNodeWithText("Moves ±").performClick(); settle()
         rule.onNodeWithText("Keep watching").assertExists()
         shot("feature_move_alert")
+    }
+
+    @Test fun marketsCanBeReorderedInEditMode() {
+        launch()
+        tap("Edit list"); settle()
+        val downs = androidx.compose.ui.test.hasContentDescription("Move ", substring = true) and androidx.compose.ui.test.hasContentDescription(" down", substring = true)
+        fun order() = rule.onAllNodes(downs, useUnmergedTree = true).fetchSemanticsNodes()
+            .map { it.config[androidx.compose.ui.semantics.SemanticsProperties.ContentDescription].first() }
+        val before = order()
+        rule.onAllNodes(downs, useUnmergedTree = true)[0].performClick()
+        rule.waitUntil(5_000) { rule.waitForIdle(); order().firstOrNull() == before[1] }
+        settle()
+        assertEquals(before[0], order()[1])
+        shot("feature_reorder")
+    }
+
+    @Test fun anAlertCanBeSetForAnyMarketsPair() {
+        launch()
+        tap("Rate alerts"); settle()
+        val chips = androidx.compose.ui.test.isSelectable() and androidx.compose.ui.test.hasText("/", substring = true)
+        rule.onAllNodes(chips)[1].performClick(); settle()
+        val key = rule.onAllNodes(chips).fetchSemanticsNodes()[1].config[androidx.compose.ui.semantics.SemanticsProperties.Text].first().text
+        rule.onNodeWithText("New alert for $key").assertExists()
+        shot("feature_alert_pair")
+    }
+}
+
+class LiveSeriesTest {
+    private val day = java.time.LocalDate.parse("2026-12-18")
+    private val pts = listOf(HistoryPoint(day.minusDays(1), 5.00), HistoryPoint(day, 5.10))
+    private fun live(rate: Double, on: String) =
+        app.robfx.data.PairRate(rate, emptyMap(), 0.0, app.robfx.data.Quality.Consensus, java.time.Instant.parse(on).toEpochMilli())
+
+    @Test fun aLaterLiveRateBecomesTheLastPoint() {
+        val s = pts.withLive(live(5.20, "2026-12-21T06:00:00Z"))
+        assertEquals(listOf(5.00, 5.10, 5.20), s.map { it.value })
+    }
+
+    @Test fun aLiveRateFromTheSameDayReplacesThatDay() {
+        assertEquals(listOf(5.00, 5.20), pts.withLive(live(5.20, "2026-12-18T20:00:00Z")).map { it.value })
+    }
+
+    @Test fun anOlderOrMissingRateChangesNothing() {
+        assertEquals(pts, pts.withLive(live(4.0, "2026-12-01T00:00:00Z")))
+        assertEquals(pts, pts.withLive(null))
+        assertEquals(emptyList<HistoryPoint>(), emptyList<HistoryPoint>().withLive(live(5.2, "2026-12-21T06:00:00Z")))
+    }
+
+    @Test fun theWeeklyChangeIncludesTodaysMove() {
+        val r = live(5.25, "2026-12-21T06:00:00Z")
+        val row = WatchRow(app.robfx.data.WatchPair("AUD", "HKD"), r, pts.withLive(r))
+        assertEquals(0.05, row.change!!, 1e-9)
+    }
+
+    @Test fun anAlertSaysHowFarItHasToGo() {
+        val a = Alert(1, "AUD", "HKD", 5.25, above = true)
+        assertEquals("Now 5, 5.00% to go", app.robfx.ui.alertProgress(a, 5.0))
+        assertNull(app.robfx.ui.alertProgress(a.copy(active = false), 5.0))
+        assertEquals("Now 4.9, −2.00% so far", app.robfx.ui.alertProgress(a.copy(kind = Alert.MOVE, base = 5.0, movePct = 3.0), 4.9))
     }
 }

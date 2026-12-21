@@ -5,7 +5,6 @@ import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.content.Intent
-import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import app.robfx.data.Currencies
 import androidx.compose.foundation.background
@@ -118,7 +117,8 @@ class MainActivity : ComponentActivity() {
             LifecycleEventEffect(Lifecycle.Event.ON_START) { container.updater.visible = true }
             LifecycleEventEffect(Lifecycle.Event.ON_STOP) { container.updater.visible = false; unitVm.leave()
                 // Whatever changed in the app (pair, Markets list, fresh rates) shows on the home screen straight away.
-                lifecycleScope.launch { app.robfx.widget.Widgets.updateAll(applicationContext) }
+                // Not lifecycleScope: closing the app would cancel it right here.
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).launch { app.robfx.widget.Widgets.updateAll(applicationContext) }
             }
 
             RobFxTheme(settings.theme, settings.dynamicColor) {
@@ -193,6 +193,7 @@ class MainActivity : ComponentActivity() {
                                                 override fun add() = vm.startAdd()
                                                 override fun refresh() = vm.refresh()
                                                 override fun sheet(s: Sheet) = vm.open(s)
+                                                override fun move(w: WatchPair, by: Int) = vm.moveWatch(w, by)
                                             },
                                         )
                                     }

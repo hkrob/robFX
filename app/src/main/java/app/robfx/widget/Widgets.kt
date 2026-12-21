@@ -298,7 +298,7 @@ class PairWidget : GlanceAppWidget() {
         val c = context.container
         val cfg = Widgets.configFor(context, id, WidgetType.Single)
         val pair = c.rates.pair(cfg.from, cfg.to)
-        val points = if (cfg.showSpark || cfg.showChange) c.widgetSeries.points(cfg.from, cfg.to, cfg.period) else null
+        val points = if (cfg.showSpark || cfg.showChange) c.widgetSeries.live(cfg.from, cfg.to, cfg.period, pair) else null
         val series = points?.values
         val shown = if (cfg.period == WidgetPeriod.Day) series?.takeLast(5) else series
         val shownDates = if (cfg.period == WidgetPeriod.Day) points?.dates?.takeLast(5) else points?.dates
@@ -359,7 +359,7 @@ class WatchlistWidget : GlanceAppWidget() {
         val settings = c.settings.settings.first()
         val pairs: List<WatchPair> = (if (cfg.followMarkets) c.settings.watchlist.first() else cfg.ownPairs).take(12)
         val series: List<List<Double>?> = if (!cfg.showChange && !cfg.followMarkets) pairs.map { null } else {
-            withTimeoutOrNull(9_000) { coroutineScope { pairs.map { p -> async { c.widgetSeries.get(p.from, p.to, cfg.period) } }.awaitAll() } } ?: pairs.map { null }
+            withTimeoutOrNull(9_000) { coroutineScope { pairs.map { p -> async { c.widgetSeries.live(p.from, p.to, cfg.period, c.rates.pair(p.from, p.to))?.values } }.awaitAll() } } ?: pairs.map { null }
         }
         var rows = pairs.mapIndexed { i, p -> ListRow(p.from, p.to, c.rates.pair(p.from, p.to)?.rate, WidgetMath.change(series[i], cfg.period)) }
         if (cfg.followMarkets) {

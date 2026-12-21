@@ -3,6 +3,7 @@ package app.robfx.ui
 import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -263,7 +264,8 @@ private fun SettingsSheet(vm: ConverterViewModel, onAlerts: () -> Unit, updateFi
             }
             item {
                 Text(
-                    "Rates are the median of every source with current data. A source more than 18 hours behind the freshest is left out. " +
+                    "Coinbase and Wise follow the market through the day, and set the rate between them when both are current. Otherwise it is the " +
+                        "median of every source, leaving out any more than 18 hours behind the freshest. " +
                         "The status pill turns amber if the rest disagree by more than 0.5%, or if even the newest rates are over 6 hours old while markets are open.",
                     color = pal.subtext, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
                 )
@@ -395,12 +397,21 @@ private fun Alerts(vm: ConverterViewModel, requestNotifications: () -> Unit) {
     val pal = Pal.current
     val s by vm.settings.collectAsState()
     val alerts by vm.alerts.collectAsState()
-    val pair by vm.pair.collectAsState()
+    val watched by vm.watchlist.collectAsState()
+    vm.snapshot.collectAsState().value // recompose when rates arrive
+    // Starts on the converter's pair; the Markets pairs are one tap away, so an alert doesn't need a detour through each.
+    val current = app.robfx.data.WatchPair(s.from, s.to)
+    var on by remember(s.from, s.to) { mutableStateOf(current) }
+    val pair = vm.pairRate(on)
+
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var muted by remember { mutableStateOf(!app.robfx.work.Notifier.canPost(ctx)) }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { muted = !app.robfx.work.Notifier.canPost(ctx) }
 
     var above by remember { mutableStateOf(true) }
-    var target by remember(s.from, s.to) { mutableStateOf(pair?.let { Format.rate(it.rate).replace(",", "") } ?: "") }
+    var target by remember(on) { mutableStateOf(pair?.let { Format.rate(it.rate).replace(",", "") } ?: "") }
     // The field starts at today's rate, a target that would fire at once; it only counts once the user changes it.
-    var edited by remember(s.from, s.to) { mutableStateOf(false) }
+    var edited by remember(on) { mutableStateOf(false) }
     val value = target.toDoubleOrNull()
     val now = pair?.rate
     // A target the rate has already passed would fire on the very next check: say so instead of accepting it.
@@ -409,14 +420,30 @@ private fun Alerts(vm: ConverterViewModel, requestNotifications: () -> Unit) {
     var pctText by remember { mutableStateOf("2") }
     var repeat by remember { mutableStateOf(false) }
     val pct = pctText.toDoubleOrNull()?.takeIf { it > 0 && it <= 50 }
-    val ok = if (move) pct != null && now != null else edited && value != null && value > 0 && !met
+    // Just added exactly this move alert: a second tap would only duplicate it.
+    var moveAdded by remember(on, pctText, repeat) { mutableStateOf(false) }
+    val ok = if (move) pct != null && now != null && !moveAdded else edited && value != null && value > 0 && !met
 
     Column(Modifier.fillMaxHeight(0.92f).navigationBarsPadding()) {
         Title("Rate alerts")
         LazyColumn(Modifier.weight(1f)) {
             item {
                 Column(Modifier.padding(horizontal = 24.dp, vertical = 8.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(pal.key).padding(16.dp)) {
-                    Text("New alert for ${s.from}/${s.to}", color = pal.text, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Text("New alert for ${on.key}", color = pal.text, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    val choices = (listOf(current) + watched).distinct()
+                    if (choices.size > 1) Row(
+                        Modifier.fillMaxWidth().padding(top = 10.dp).horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        choices.forEach { w ->
+                            val sel = w == on
+                            Box(
+                                Modifier.clip(RoundedCornerShape(50)).background(if (sel) pal.accent else pal.bg)
+                                    .selectable(selected = sel, role = androidx.compose.ui.semantics.Role.RadioButton) { on = w }
+                                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                            ) { Text(w.key, color = if (sel) pal.onAccent else pal.keyText, fontSize = 13.sp, fontWeight = FontWeight.Bold) }
+                        }
+                    }
                     Spacer(Modifier.height(12.dp))
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(pal.bg).padding(4.dp)) {
                         listOf(0 to "Rises to", 1 to "Falls to", 2 to "Moves \u00B1").forEach { (mode, label) ->
@@ -464,7 +491,7 @@ private fun Alerts(vm: ConverterViewModel, requestNotifications: () -> Unit) {
                             Modifier.clip(RoundedCornerShape(50)).background(if (ok) pal.accent else pal.bg)
                                 .clickable(enabled = ok) {
                                     requestNotifications()
-                                    if (move) vm.addMoveAlert(pct!!, repeat) else vm.addAlert(above, value!!, repeat)
+                                    if (move) { vm.addMoveAlert(pct!!, repeat, on); moveAdded = true } else vm.addAlert(above, value!!, repeat, on)
                                     // Back to untouched, so a second tap can't add the same alert twice.
                                     edited = false
                                 }.padding(horizontal = 20.dp, vertical = 12.dp),
@@ -472,6 +499,7 @@ private fun Alerts(vm: ConverterViewModel, requestNotifications: () -> Unit) {
                     }
                     pair?.let {
                         val hint = when {
+                            move && moveAdded -> "Added. It's in the list below."
                             move -> pct?.let { p -> "When it moves ${Format.rate(p)}% either way from today's ${Format.rate(it.rate)}" } ?: "Enter a move between 0 and 50%"
                             !met -> "Now ${Format.rate(it.rate)}"
                             !edited -> "Now ${Format.rate(it.rate)}. Enter the rate you want to hear about."
@@ -495,18 +523,45 @@ private fun Alerts(vm: ConverterViewModel, requestNotifications: () -> Unit) {
                     }
                 }
             }
+            if (muted && alerts.isNotEmpty()) item {
+                Row(
+                    Modifier.padding(horizontal = 24.dp, vertical = 8.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(pal.key)
+                        .clickable { openNotificationSettings(ctx) }.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Notifications are off for robFX, so alerts can't reach you.", color = pal.text, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    Text("Turn on", color = pal.accent, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.padding(start = 12.dp))
+                }
+            }
             if (alerts.isEmpty()) {
                 item { Text("No alerts yet. Checked about every 30 minutes in the background.", color = pal.subtext, fontSize = 14.sp, modifier = Modifier.padding(24.dp)) }
             } else {
                 item { Header("Your alerts") }
-                items(alerts, key = { it.id }) { a -> AlertRow(a, onToggle = { vm.setAlertActive(a.id, it) }, onDelete = { vm.deleteAlert(a.id) }) }
+                items(alerts, key = { it.id }) { a -> AlertRow(a, vm.rate(a.from, a.to), onToggle = { vm.setAlertActive(a.id, it) }, onDelete = { vm.deleteAlert(a.id) }) }
             }
         }
     }
 }
 
+private fun openNotificationSettings(ctx: android.content.Context) {
+    val i = if (Build.VERSION.SDK_INT >= 26) {
+        android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, ctx.packageName)
+    } else {
+        android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:${ctx.packageName}"))
+    }
+    runCatching { ctx.startActivity(i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+}
+
+/** How close an armed alert is, e.g. "now 5.0716, 0.8% to go". Null when it isn't armed or there's no rate. */
+internal fun alertProgress(a: Alert, now: Double?): String? {
+    if (now == null || now <= 0 || !a.active || a.waiting) return null
+    val base = a.base
+    return if (a.isMove) base?.takeIf { it > 0 }?.let { "Now ${Format.rate(now)}, ${Format.percent(now / it - 1)} so far" }
+    else "Now ${Format.rate(now)}, ${Format.percent(kotlin.math.abs(a.target / now - 1)).removePrefix("+")} to go"
+}
+
 @Composable
-private fun AlertRow(a: Alert, onToggle: (Boolean) -> Unit, onDelete: () -> Unit) {
+private fun AlertRow(a: Alert, now: Double?, onToggle: (Boolean) -> Unit, onDelete: () -> Unit) {
     val pal = Pal.current
     Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
@@ -522,6 +577,7 @@ private fun AlertRow(a: Alert, onToggle: (Boolean) -> Unit, onDelete: () -> Unit
                 },
                 color = pal.subtext, fontSize = 13.sp,
             )
+            alertProgress(a, now)?.let { Text(it, color = pal.subtext, fontSize = 13.sp) }
         }
         Switch(
             checked = a.active, onCheckedChange = onToggle,

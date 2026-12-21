@@ -3,6 +3,7 @@ package app.robfx.widget
 import android.content.Context
 import app.robfx.data.HistoryRepository
 import app.robfx.data.source.json
+import app.robfx.data.withLive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -31,6 +32,14 @@ class WidgetSeries(context: Context, private val history: HistoryRepository, pri
 
     /** Values with their dates; [Points.dates] is null for an entry cached before dates were kept. */
     data class Points(val values: List<Double>, val dates: List<java.time.LocalDate>?)
+
+    /** [points] ending at the live rate, so a widget's change and line agree with the rate it shows. */
+    suspend fun live(from: String, to: String, period: WidgetPeriod, rate: app.robfx.data.PairRate?): Points? {
+        val p = points(from, to, period) ?: return null
+        val dates = p.dates ?: return p
+        val pts = dates.zip(p.values) { d, v -> app.robfx.data.HistoryPoint(d, v) }.withLive(rate)
+        return Points(pts.map { it.value }, pts.map { it.date })
+    }
 
     suspend fun points(from: String, to: String, period: WidgetPeriod): Points? = withContext(Dispatchers.IO) {
         val key = "$from/$to/${period.range.name}"

@@ -14,6 +14,9 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         val info = c.updater.check() ?: return Result.success()
         val s = c.settings.settings.first()
         val canInstall = Build.VERSION.SDK_INT < 26 || applicationContext.packageManager.canRequestPackageInstalls()
+        // Installing replaces the running process: never pull the app out from under someone using it. Markets shows the
+        // update banner meanwhile, and the next check picks it up.
+        if (c.updater.visible) return Result.success()
         if (s.autoUpdate && canInstall) {
             c.updater.downloadAndInstall(info)
         } else if (c.settings.lastNotifiedVersion() != info.version) {

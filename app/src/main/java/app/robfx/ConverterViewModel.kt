@@ -12,6 +12,7 @@ import app.robfx.data.Settings
 import app.robfx.data.SourceStatus
 import app.robfx.data.ThemeMode
 import app.robfx.data.WatchPair
+import app.robfx.data.withLive
 import app.robfx.update.UpdateInfo
 import app.robfx.update.UpdateState
 import app.robfx.data.defaultWatchlist
@@ -32,7 +33,13 @@ data class HistoryState(
     val points: List<HistoryPoint> = emptyList(),
     val loading: Boolean = true,
     val error: Boolean = false,
+    /** What [points] belong to, so one pair's history is never drawn under another's rate. */
+    val key: HistoryKey? = null,
 )
+
+data class HistoryKey(val from: String, val to: String, val range: Range) {
+    fun samePair(f: String, t: String) = from == f && to == t
+}
 
 enum class Sheet { None, FromPicker, ToPicker, Alerts, Settings, SettingsUpdate, AddFrom, AddTo, Multi, MultiAdd, Export }
 
@@ -94,27 +101,16 @@ class ConverterViewModel(app: Application, initial: Settings) : AndroidViewModel
     val rows: StateFlow<List<WatchRow>> = combine(
         watchlist, sparks, c.rates.snapshot, settings.map { it.sort to it.sortDescending }.distinctUntilChanged(),
     ) { list, sp, _, (sort, desc) ->
-        WatchSorting.sort(list.map { WatchRow(it, c.rates.pair(it.from, it.to), sp[it.key]) }, sort, desc)
+        WatchSorting.sort(list.map { w -> c.rates.pair(w.from, w.to).let { r -> WatchRow(w, r, sp[w.key]?.withLive(r)) } }, sort, desc)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private var pendingFrom: String? = null
 
     private val _history = MutableStateFlow(HistoryState())
-    private val pairNow = combine(c.rates.snapshot, settings.map { it.from to it.to }.distinctUntilChanged()) { _, (f, t) -> c.rates.pair(f, t) }
 
-    /**
-     * The chart's series ends at the live rate. Daily history stops at the last published day, so without this the chart
-     * and its "change" disagreed with the rate printed just above it whenever the market had moved since.
-     */
-    val history: StateFlow<HistoryState> = combine(_history, pairNow) { h, p ->
-        val last = h.points.lastOrNull()
-        if (p == null || last == null) return@combine h
-        val today = java.time.Instant.ofEpochMilli(p.updatedAt).atZone(java.time.ZoneOffset.UTC).toLocalDate()
-        when {
-            today > last.date -> h.copy(points = h.points + HistoryPoint(today, p.rate))
-            today == last.date -> h.copy(points = h.points.dropLast(1) + HistoryPoint(today, p.rate))
-            else -> h
-        }
+    /** The chart's series, ending at the live rate of the pair it was loaded for. */
+    val history: StateFlow<HistoryState> = combine(_history, c.rates.snapshot) { h, _ ->
+        h.key?.let { k -> h.copy(points = h.points.withLive(c.rates.pair(k.from, k.to))) } ?: h
     }.stateIn(viewModelScope, SharingStarted.Eagerly, HistoryState())
 
     /** The live consensus rate for the pair on screen. Null only before any source has ever answered. */
@@ -127,6 +123,11 @@ class ConverterViewModel(app: Application, initial: Settings) : AndroidViewModel
 
     val converted: StateFlow<Double?> = combine(amount, pair) { a, p -> if (a == null || p == null) null else a.toDouble() * p.rate }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    // Declared before init, which starts both: an initialiser running after it would forget the first job, and a slow first
+    // load could then no longer be cancelled and would overwrite the chart of a pair opened since.
+    private var sparkJob: kotlinx.coroutines.Job? = null
+    private var historyJob: kotlinx.coroutines.Job? = null
 
     init {
         refreshIfStale()
@@ -141,8 +142,6 @@ class ConverterViewModel(app: Application, initial: Settings) : AndroidViewModel
         }
     }
 
-    private var sparkJob: kotlinx.coroutines.Job? = null
-
     private fun loadSparks(list: List<WatchPair>) {
         sparkJob?.cancel()
         sparkJob = viewModelScope.launch {
@@ -155,15 +154,16 @@ class ConverterViewModel(app: Application, initial: Settings) : AndroidViewModel
         }
     }
 
-    private var historyJob: kotlinx.coroutines.Job? = null
-
     private fun loadHistory(from: String, to: String, range: Range, force: Boolean = false) {
         historyJob?.cancel()
-        _history.update { it.copy(loading = true, error = false) }
+        val key = HistoryKey(from, to, range)
+        // A new range keeps the old line up until the new one lands; a new pair must not, or its rate joins the wrong line.
+        _history.update { if (it.key?.samePair(from, to) == true) it.copy(loading = true, error = false) else HistoryState() }
         historyJob = viewModelScope.launch {
             c.history.load(from, to, range, force).fold(
-                { pts -> _history.value = HistoryState(pts, loading = false) },
-                { _history.value = HistoryState(emptyList(), loading = false, error = true) },
+                { pts -> _history.value = HistoryState(pts, loading = false, key = key) },
+                // A failed reload of what's already drawn leaves it there; only a chart we never had is an error.
+                { _history.update { if (it.key == key) it.copy(loading = false) else HistoryState(loading = false, error = true) } },
             )
         }
     }
@@ -177,16 +177,22 @@ class ConverterViewModel(app: Application, initial: Settings) : AndroidViewModel
     fun refresh() {
         viewModelScope.launch {
             // Rates fetched while the app is open count for alerts too, not just the half-hourly background check.
-            if (c.rates.refresh()) app.robfx.work.AlertRunner.run(getApplication())
+            if (c.rates.refresh()) {
+                app.robfx.work.AlertRunner.run(getApplication())
+                // The app can stay in memory for days: bring the week lines and the chart along with the rates. Both come
+                // from a half-hour cache, so this is usually free; it also fills them in after a start without a network.
+                if (sparkJob?.isActive != true) loadSparks(watchlist.value)
+                if (historyJob?.isActive != true) settings.value.let { loadHistory(it.from, it.to, it.range) }
+            }
         }
     }
 
-    // True after Clear (back to the default "1") or a tap on the amount: the next number typed replaces the entry.
+    // True after Clear (back to the default "1"), "=" or a tap on the amount: the next number typed replaces the entry.
     private var replaceNext = false
 
     fun key(k: String) {
         val next = Calc.keyReplacing(_expr.value, k, replaceNext)
-        replaceNext = k == "C"
+        replaceNext = k == "C" || k == "="
         _expr.value = next
         viewModelScope.launch { c.settings.setExpr(next) }
     }
@@ -243,6 +249,17 @@ class ConverterViewModel(app: Application, initial: Settings) : AndroidViewModel
         sparks.update { it - w.key }
     }
 
+    /** Reorders the list by one step; shown in edit mode when the list is in its own order. */
+    fun moveWatch(w: WatchPair, by: Int) {
+        viewModelScope.launch {
+            c.settings.updateWatchlist { l ->
+                val i = l.indexOf(w)
+                val j = i + by
+                if (i < 0 || j !in l.indices) l else l.toMutableList().apply { add(j, removeAt(i)) }
+            }
+        }
+    }
+
     fun startAdd() { pendingFrom = null; _sheet.value = Sheet.AddFrom }
 
     /** Two taps to add a pair: base, then quote. Choosing the same currency twice just re-asks for the quote. */
@@ -266,7 +283,12 @@ class ConverterViewModel(app: Application, initial: Settings) : AndroidViewModel
         replaceNext = true
     }
     fun open(sheet: Sheet) { _sheet.value = sheet }
-    fun closeSheet() { _sheet.value = Sheet.None }
+    fun closeSheet() {
+        _sheet.value = Sheet.None
+        // An export abandoned half way must not pop up a save dialog, or an old error, the next time the sheet opens.
+        exportJob?.cancel()
+        exportDone()
+    }
 
     fun setTheme(m: ThemeMode) = viewModelScope.launch { c.settings.setTheme(m) }
     fun setDynamic(v: Boolean) = viewModelScope.launch { c.settings.setDynamic(v) }
@@ -281,8 +303,8 @@ class ConverterViewModel(app: Application, initial: Settings) : AndroidViewModel
     fun setChartDates(v: Boolean) = viewModelScope.launch { c.settings.setChartDates(v) }
     fun setChartBaseline(v: Boolean) = viewModelScope.launch { c.settings.setChartBaseline(v) }
 
-    fun addAlert(above: Boolean, target: Double, repeat: Boolean = false) {
-        val s = settings.value
+    fun addAlert(above: Boolean, target: Double, repeat: Boolean = false, on: WatchPair = settings.value.let { WatchPair(it.from, it.to) }) {
+        val s = on
         viewModelScope.launch {
             c.settings.updateAlerts { it + Alert(System.currentTimeMillis(), s.from, s.to, target, above, repeat = repeat) }
         }
@@ -291,9 +313,9 @@ class ConverterViewModel(app: Application, initial: Settings) : AndroidViewModel
     }
 
     /** "Tell me when it moves [pct]% either way" from today's rate. */
-    fun addMoveAlert(pct: Double, repeat: Boolean) {
-        val s = settings.value
-        val now = pair.value?.rate ?: return
+    fun addMoveAlert(pct: Double, repeat: Boolean, on: WatchPair = settings.value.let { WatchPair(it.from, it.to) }) {
+        val s = on
+        val now = rate(s.from, s.to) ?: return
         viewModelScope.launch {
             c.settings.updateAlerts { it + Alert(System.currentTimeMillis(), s.from, s.to, now, above = true, kind = Alert.MOVE, movePct = pct, base = now, repeat = repeat) }
         }
@@ -318,6 +340,7 @@ class ConverterViewModel(app: Application, initial: Settings) : AndroidViewModel
     // ---- In other currencies ----
     val multi: StateFlow<List<String>> = c.settings.multi.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val snapshot = c.rates.snapshot
+    fun pairRate(w: WatchPair): PairRate? = c.rates.pair(w.from, w.to)
     fun rate(from: String, to: String): Double? = c.rates.pair(from, to)?.rate
     fun addMulti(code: String) { viewModelScope.launch { c.settings.updateMulti { it + code } }; _sheet.value = Sheet.Multi }
     fun removeMulti(code: String) { viewModelScope.launch { c.settings.updateMulti { it - code } } }
@@ -328,10 +351,13 @@ class ConverterViewModel(app: Application, initial: Settings) : AndroidViewModel
     private val _export = MutableStateFlow<ExportState>(ExportState.Idle)
     val export: StateFlow<ExportState> = _export
 
+    private var exportJob: kotlinx.coroutines.Job? = null
+
     fun prepareExport(period: app.robfx.data.ExportPeriod) {
         val s = settings.value
         _export.value = ExportState.Loading(period)
-        viewModelScope.launch {
+        exportJob?.cancel()
+        exportJob = viewModelScope.launch {
             c.history.loadSpan(s.from, s.to, period.start, period.end).fold(
                 { pts ->
                     _export.value = ExportState.Ready(

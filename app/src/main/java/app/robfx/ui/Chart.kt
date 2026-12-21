@@ -5,6 +5,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.horizontalDrag
@@ -72,8 +73,8 @@ fun RateChart(
     val pal = Pal.current
     var scrub by remember(points) { mutableStateOf<Int?>(null) }
     val reveal = remember { Animatable(1f) }
-    // Draw-in on every new series: it reads as the data arriving rather than the screen jumping.
-    LaunchedEffect(points) {
+    // Draw-in on every new series, but not when only its live end moved: a refresh shouldn't replay the whole chart.
+    LaunchedEffect(points.firstOrNull()) {
         if (points.isNotEmpty()) {
             reveal.snapTo(0f)
             reveal.animateTo(1f, tween(650, easing = FastOutSlowInEasing))
@@ -84,6 +85,15 @@ fun RateChart(
     val first = points.firstOrNull()
     val change = if (shown != null && first != null && first.value != 0.0) shown.value / first.value - 1 else null
 
+    // The rate itself is already printed above the chart, so at rest the header leads with what the chart adds: how far the
+    // rate has moved, in percent and in money. While a finger is on the line it shows that day's rate instead.
+    val scrubbing = scrub != null && shown != null
+    val tone = if ((change ?: 0.0) >= 0) pal.positive else pal.negative
+    val moved = if (shown != null && first != null) shown.value - first.value else null
+    val movedText = moved?.let { m ->
+        (if (m > 0) "+" else if (m < 0) "−" else "") + (if (m == 0.0) "0" else Format.number(kotlin.math.abs(m), decimals) { Format.rate(it, 3) })
+    }
+
     BoxWithConstraints(modifier) {
     // Folded-keypad-open phones leave the chart ~140dp: too short for a two-line header plus a readable line. There the
     // header becomes one line and the high/low move onto the plot itself, so a small chart still says how big the move is.
@@ -93,25 +103,22 @@ fun RateChart(
         // On short screens the header (value, change, high/low) gives its space to the line itself.
         if (showHeader) Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp), verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f)) {
-                if (!condensed) Text(
-                    text = shown?.let { fmt(it.value) } ?: "—",
-                    color = pal.text, fontSize = 22.sp, fontWeight = FontWeight.Light, maxLines = 1,
-                )
+                val lead = when {
+                    scrubbing -> fmt(shown!!.value)
+                    change != null -> Format.percent(change)
+                    else -> "—"
+                }
+                val leadColor = if (scrubbing || change == null) pal.text else tone
+                if (!condensed) Text(lead, color = leadColor, fontSize = 22.sp, fontWeight = FontWeight.Light, maxLines = 1)
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (condensed) Text(
-                        text = (shown?.let { fmt(it.value) } ?: "—") + "  ",
-                        color = pal.text, fontSize = 15.sp, fontWeight = FontWeight.Light, maxLines = 1,
-                    )
-                    if (change != null) {
-                        Text(
-                            Format.percent(change),
-                            color = if (change >= 0) pal.positive else pal.negative,
-                            fontSize = 13.sp, fontWeight = FontWeight.Bold,
-                        )
+                    if (condensed) Text("$lead  ", color = leadColor, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                    val second = if (scrubbing) change?.let { Format.percent(it) } else movedText
+                    if (second != null) {
+                        Text(second, color = tone, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                         Text("  ·  ", color = pal.subtext, fontSize = 13.sp)
                     }
                     Text(
-                        text = if (scrub != null && shown != null) shown.date.format(dateFmt()) else "Past ${range.label}",
+                        text = if (scrubbing) shown!!.date.format(dateFmt()) else "Past ${range.label}",
                         color = pal.subtext, fontSize = 13.sp, maxLines = 1,
                     )
                 }
@@ -160,8 +167,8 @@ fun RateChart(
                     Modifier
                         .clip(RoundedCornerShape(50))
                         .background(if (sel) pal.key else androidx.compose.ui.graphics.Color.Transparent)
-                        .clickable { onRange(r) }
-                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                        .selectable(selected = sel, role = androidx.compose.ui.semantics.Role.Tab) { onRange(r) }
+                        .padding(horizontal = 14.dp, vertical = 9.dp),
                 ) {
                     Text(r.label, color = if (sel) pal.accent else pal.subtext, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }

@@ -33,9 +33,10 @@ object Notifier {
         }
     }
 
-    fun canPost(context: Context): Boolean =
-        Build.VERSION.SDK_INT < 33 ||
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+    /** False without the Android 13 permission, and also when notifications are switched off for the app in system settings. */
+    fun canPost(context: Context): Boolean = NotificationManagerCompat.from(context).areNotificationsEnabled() &&
+        (Build.VERSION.SDK_INT < 33 ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
 
     // canPost() is the permission check; lint can't see through it, and runCatching covers a revoke racing the call.
     @android.annotation.SuppressLint("MissingPermission")

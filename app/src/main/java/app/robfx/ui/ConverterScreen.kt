@@ -377,14 +377,24 @@ private fun AmountRow(code: String, name: String, flag: String, amount: List<Str
 @Composable
 private fun RateLine(from: String, to: String, pair: PairRate?, refreshing: Boolean, decimals: Int, onRefresh: () -> Unit) {
     val pal = Pal.current
+    // Tap the rate to read it the other way round, without swapping the conversion itself.
+    var inverse by remember(from, to) { mutableStateOf(false) }
     Row(
-        Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, top = 4.dp),
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = pair?.let { "1 $from = ${Format.number(it.rate, decimals) { v -> Format.rate(v) }} $to" } ?: "Waiting for rates…",
-            color = pal.subtext, fontSize = 14.sp, modifier = Modifier.weight(1f), maxLines = 1,
-        )
+        Box(Modifier.weight(1f)) {
+            Text(
+                text = pair?.let {
+                    val (a, b, v) = if (inverse && it.rate > 0) Triple(to, from, 1 / it.rate) else Triple(from, to, it.rate)
+                    "1 $a = ${Format.number(v, decimals) { n -> Format.rate(n) }} $b"
+                } ?: "Waiting for rates…",
+                color = pal.subtext, fontSize = 14.sp, maxLines = 1,
+                modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                    .clickable(enabled = pair != null, onClickLabel = "Show the rate the other way round") { inverse = !inverse }
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+            )
+        }
         pair?.let { Text(timeOf(it.updatedAt), color = pal.subtext, fontSize = 12.sp) }
         Box(Modifier.size(40.dp).clip(CircleShape).clickable(enabled = !refreshing, onClick = onRefresh), contentAlignment = Alignment.Center) {
             if (refreshing) CircularProgressIndicator(Modifier.size(16.dp), color = pal.accent, strokeWidth = 2.dp)

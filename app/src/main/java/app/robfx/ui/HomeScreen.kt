@@ -21,7 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -35,7 +35,15 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -103,8 +111,10 @@ interface HomeActions {
     fun add()
     fun refresh()
     fun sheet(s: Sheet)
+    fun move(w: WatchPair, by: Int) {}
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun HomeContent(ui: HomeUi, actions: HomeActions) {
     val pal = Pal.current
@@ -126,7 +136,21 @@ fun HomeContent(ui: HomeUi, actions: HomeActions) {
             val short = maxHeight < 420.dp
             Column(Modifier.fillMaxSize()) {
                 // The titles, status line and sort bar scroll away with the list, so the pairs get the whole screen.
-                LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp)) {
+                // The pull indicator belongs to a pull; the automatic refreshes keep to the small spinner in the top bar.
+                var pulled by remember { mutableStateOf(false) }
+                LaunchedEffect(ui.refreshing) { if (!ui.refreshing) pulled = false }
+                LaunchedEffect(pulled) { if (pulled) { kotlinx.coroutines.delay(15_000); pulled = false } }
+                val pull = rememberPullToRefreshState()
+                PullToRefreshBox(
+                    isRefreshing = pulled,
+                    onRefresh = { pulled = true; actions.refresh() },
+                    state = pull,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    indicator = {
+                        PullToRefreshDefaults.Indicator(pull, pulled, Modifier.align(Alignment.TopCenter), containerColor = pal.key, color = pal.accent)
+                    },
+                ) {
+                LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp)) {
                     item(key = "#tabs") { HomeTabs(HomeTab.Markets, actions::selectTab) }
                     item(key = "#status") {
                         Text(
@@ -169,8 +193,17 @@ fun HomeContent(ui: HomeUi, actions: HomeActions) {
                     if (ui.rows.isEmpty()) {
                         item(key = "#empty") { Text("Nothing watched yet. Add a pair to follow it here.", color = pal.subtext, fontSize = 15.sp, modifier = Modifier.padding(24.dp)) }
                     }
-                    items(ui.rows, key = { it.pair.key }) { row -> WatchRowItem(row, ui.editing, ui.rateDecimals, { actions.open(row.pair) }, { actions.remove(row.pair) }, actions::startEditing) }
+                    itemsIndexed(ui.rows, key = { _, it -> it.pair.key }) { i, row ->
+                        // Arrows only where they mean something: in the list's own order, with something to move past.
+                        val mover: (@Composable () -> Unit)? = if (ui.editing && ui.sort == WatchSort.Custom && ui.rows.size > 1) {
+                            { MoveButtons(row.pair, up = i > 0, down = i < ui.rows.lastIndex) { by -> actions.move(row.pair, by) } }
+                        } else null
+                        Box(Modifier.animateItem()) {
+                            WatchRowItem(row, ui.editing, ui.rateDecimals, mover, { actions.open(row.pair) }, { actions.remove(row.pair) }, actions::startEditing)
+                        }
+                    }
                     if (short) item(key = "#add") { AddPairButton(actions::add, Modifier.padding(top = 12.dp)) }
+                }
                 }
                 if (!short) AddPairButton(actions::add, Modifier.navigationBarsPadding().padding(vertical = 16.dp))
             }
@@ -193,9 +226,21 @@ private fun AddPairButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
     }
 }
 
+@Composable
+private fun MoveButtons(pair: WatchPair, up: Boolean, down: Boolean, onMove: (Int) -> Unit) {
+    val pal = Pal.current
+    Row {
+        listOf(Triple(-1, up, Icons.Outlined.ArrowUpward to "up"), Triple(1, down, Icons.Outlined.ArrowDownward to "down")).forEach { (by, on, look) ->
+            Box(Modifier.size(44.dp).clip(CircleShape).clickable(enabled = on) { onMove(by) }, contentAlignment = Alignment.Center) {
+                Icon(look.first, "Move ${pair.key} ${look.second}", tint = if (on) pal.accent else pal.subtext.copy(alpha = 0.3f), modifier = Modifier.size(22.dp))
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun WatchRowItem(row: WatchRow, editing: Boolean, decimals: Int, onOpen: () -> Unit, onRemove: () -> Unit, onLongPress: () -> Unit) {
+private fun WatchRowItem(row: WatchRow, editing: Boolean, decimals: Int, mover: (@Composable () -> Unit)?, onOpen: () -> Unit, onRemove: () -> Unit, onLongPress: () -> Unit) {
     val view = LocalView.current
     val pal = Pal.current
     val from = Currencies.get(row.pair.from)
@@ -247,15 +292,17 @@ private fun WatchRowItem(row: WatchRow, editing: Boolean, decimals: Int, onOpen:
                 }
                 Text("${from.name} \u2192 ${to.name}", color = pal.subtext, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            if (showSpark) Sparkline(row.points?.map { it.value }.orEmpty(), tone, Modifier.padding(horizontal = 6.dp).width(60.dp).height(30.dp))
-            Column(horizontalAlignment = Alignment.End, modifier = Modifier.width(rateWidth)) {
-                // Drop significant digits before the type shrinks, and shrink before anything clips.
-                FitText(
-                    candidates = row.rate?.let { r -> Format.fitting(r.rate, decimals, listOf(6, 5, 4, 3).map { Format.rate(r.rate, it) }.distinct()) } ?: listOf("—"),
-                    color = pal.text, maxSize = 22, preferredMin = 18, hardMin = 13,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Text(change?.let { Format.percent(it) } ?: "···", color = tone, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            if (mover != null) mover() else {
+                if (showSpark) Sparkline(row.points?.map { it.value }.orEmpty(), tone, Modifier.padding(horizontal = 6.dp).width(60.dp).height(30.dp))
+                Column(horizontalAlignment = Alignment.End, modifier = Modifier.width(rateWidth)) {
+                    // Drop significant digits before the type shrinks, and shrink before anything clips.
+                    FitText(
+                        candidates = row.rate?.let { r -> Format.fitting(r.rate, decimals, listOf(6, 5, 4, 3).map { Format.rate(r.rate, it) }.distinct()) } ?: listOf("—"),
+                        color = pal.text, maxSize = 22, preferredMin = 18, hardMin = 13,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(change?.let { Format.percent(it) } ?: "···", color = tone, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
             }
         }
         Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp).height(1.dp).background(pal.key))

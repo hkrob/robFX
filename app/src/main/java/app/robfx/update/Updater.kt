@@ -119,9 +119,11 @@ class Updater(private val context: Context, private val settings: SettingsStore)
         }
         try {
             val file = File(context.cacheDir, "update/robFX-${info.version}.apk")
-            file.parentFile?.apply { listFiles()?.forEach { it.delete() }; mkdirs() }
+            file.parentFile?.apply { listFiles()?.filter { it != file }?.forEach { it.delete() }; mkdirs() }
             _state.value = UpdateState.Downloading(info, 0f)
-            val sha = withContext(app.robfx.data.source.NetworkDispatcher) { fetch(info, file) }
+            // Already here from an attempt still waiting for the user's confirmation: don't spend the download again.
+            val have = info.sha256 != null && file.exists() && withContext(Dispatchers.IO) { sha256(file) } == info.sha256
+            val sha = if (have) info.sha256 else withContext(app.robfx.data.source.NetworkDispatcher) { fetch(info, file) }
             if (info.sha256 != null && info.sha256 != sha) throw IOException("Download failed its checksum")
             verifyArchive(file)
             _state.value = UpdateState.Installing(info)
@@ -136,6 +138,15 @@ class Updater(private val context: Context, private val settings: SettingsStore)
             }
             _state.value = UpdateState.Failed(e.message ?: "Update failed", info)
         }
+    }
+
+    private fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { src ->
+            val buf = ByteArray(64 * 1024)
+            while (true) { val n = src.read(buf); if (n < 0) break; digest.update(buf, 0, n) }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     private fun fetch(info: UpdateInfo, out: File): String {
