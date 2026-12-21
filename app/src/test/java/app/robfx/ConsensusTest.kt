@@ -76,8 +76,8 @@ class ConsensusTest {
     }
 
     @Test fun liveSourcesDecideWhenTwoOrMoreAreCurrent() {
-        // 11 Dec 2026, 00:19 UTC, AUD/HKD per source after AUD fell 1% the previous afternoon. FloatRates' timestamp was
-        // current but its rate wasn't, so it is outvoted by the two live sources that had moved.
+        // 11 Dec 2026, 00:19 UTC, AUD/HKD per source after AUD fell 1% the previous afternoon. Only the two intraday
+        // sources vote; FloatRates, a daily feed despite its fresh-looking timestamp, is left with the daily tables.
         val h = 3_600_000L
         val min = 60_000L
         fun tab(name: String, audHkd: Double, dataAgo: Long, live: Boolean = false) =
@@ -85,12 +85,12 @@ class ConsensusTest {
         // ExchangeRate-API's daily table had just been published, so its timestamp was minutes old too.
         val tables = listOf(
             tab("ecb", 5.1564, 9 * h + 19 * min), tab("er", 5.1145, 17 * min), tab("fawaz", 5.1486, 24 * h),
-            tab("coinbase", 5.0886, 0, live = true), tab("floatrates", 5.1457, 84 * min, live = true), tab("Wise", 5.0892, 0, live = true),
+            tab("coinbase", 5.0886, 0, live = true), tab("floatrates", 5.1457, 84 * min), tab("Wise", 5.0892, 0, live = true),
         )
         val p = Consensus.pair(tables, "AUD", "HKD", now)!!
-        assertEquals(setOf("coinbase", "floatrates", "Wise"), p.perSource.keys)
-        assertEquals(5.0892, p.rate, 1e-9)
-        assertEquals(Quality.Divergent, p.quality)
+        assertEquals(setOf("coinbase", "Wise"), p.perSource.keys)
+        assertEquals((5.0886 + 5.0892) / 2, p.rate, 1e-9)
+        assertEquals(Quality.Consensus, p.quality)
     }
 
     @Test fun oneLiveSourceDoesNotSilenceTheRest() {

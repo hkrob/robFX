@@ -96,7 +96,8 @@ SOURCES = {  # name: (fetch, live?) -- live sources must keep up through the tra
     "Currency-API (jsDelivr)": (lambda: fawaz("https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/usd.min.json"), False),
     "ExchangeRate-API": (erapi, False),
     "Coinbase": (coinbase, True),
-    "FloatRates": (floatrates, True),
+    # Daily in practice: one update around 22:55 UTC on weekdays, whatever its timestamp suggests.
+    "FloatRates": (floatrates, False),
 }
 
 tables = {}

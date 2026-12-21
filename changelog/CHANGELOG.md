@@ -3,6 +3,9 @@
 Newest first. Each "## version" section is used for that version's GitHub release notes
 and for "What's new" on the app's About tab, so write it for people, not for developers.
 
+## 1.9.8
+- FloatRates now counts as a once-a-day source, like the ECB. It turned out to update only once a day, so treating it as live could pull the rate back towards yesterday's after a move.
+
 ## 1.9.7
 - Widgets: make a single-pair widget taller and it shows a full chart with values, dates and the starting line, following Settings → Chart.
 - Updates install more reliably in the background: a download that gets interrupted starts again instead of sticking at 100%, and from Android 12 most updates need no tap at all.

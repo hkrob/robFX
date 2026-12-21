@@ -167,8 +167,9 @@ class WiseQuotes(private val http: Http, private val clock: () -> Long = System:
 }
 
 /**
- * FloatRates: ~150 currencies, refreshed through the day (its file carries the time of the update), no key. Independent
- * of Coinbase, so a stale or broken intraday feed is outvoted rather than trusted.
+ * FloatRates: ~150 currencies, no key. Despite the timestamp in its file it behaves as a daily feed: in Dec 2026 it
+ * published once a day at about 22:55 UTC, skipped the weekend, and on 10 Dec carried rates hours older than its
+ * timestamp. So it is not counted as intraday: it votes with the daily tables, never alongside Coinbase and Wise.
  */
 class FloatRatesSource(private val http: Http, private val clock: () -> Long = System::currentTimeMillis) : RateSource {
     override val name = "FloatRates"
@@ -188,7 +189,7 @@ class FloatRatesSource(private val http: Http, private val clock: () -> Long = S
             }
         } + ("USD" to 1.0)
         require(rates.size > 20) { "FloatRates returned ${rates.size} currencies" }
-        return RateTable(name, clock(), null, rates, at?.let { minOf(it, clock()) }, intraday = true)
+        return RateTable(name, clock(), null, rates, at?.let { minOf(it, clock()) })
     }
 }
 
